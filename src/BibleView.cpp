@@ -2082,7 +2082,8 @@ void BibleView::onAnchorClicked(const QUrl &url)
             int verse = m_currentVerse;
             if (verse <= 0)
                 verse = 1;
-            QString html = Module::lookupFootnote(book, chapter, verse, mk);
+            QString bookName = m_module ? m_module->bookNameById(book) : QString();
+            QString html = Module::lookupFootnote(bookName, chapter, verse, mk);
             html.replace(QStringLiteral("%COLOR_RED%"), QStringLiteral("#c62828"));
             html.replace(QStringLiteral("%COLOR_BLUE%"), QStringLiteral("#1565c0"));
             html.replace(QStringLiteral("%COLOR_BLACK%"), QStringLiteral("#1a120a"));

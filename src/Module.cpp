@@ -1862,13 +1862,41 @@ QString Module::lookupStrongByWord(const QString &orig, const QString &gloss)
 }
 
 
-QString Module::lookupFootnote(int book, int chapter, int verse, const QString &marker)
+static QString normalizeBookName(QString name)
+{
+    name = name.toLower().trimmed();
+    name.replace(QString::fromUtf8(" (сноски)"), QString());
+    name.replace(QString::fromUtf8(" сноски"), QString());
+    name.replace(QStringLiteral(" (footnotes)"), QString());
+    name.replace(QStringLiteral(" footnotes"), QString());
+    name.replace(QString::fromUtf8(" (аппарат)"), QString());
+    name.replace(QString::fromUtf8(" аппарат"), QString());
+    name.replace(QStringLiteral(" (critical apparatus)"), QString());
+    name.replace(QStringLiteral(" critical apparatus"), QString());
+    return name.trimmed();
+}
+
+QString Module::lookupFootnote(const QString &bookName, int chapter, int verse, const QString &marker)
 {
     QString mk = marker.trimmed();
     if (mk.startsWith(QLatin1Char('[')) && mk.endsWith(QLatin1Char(']')))
         mk = mk.mid(1, mk.size() - 2).trimmed();
-    if (mk.isEmpty() || book <= 0)
+    if (mk.isEmpty() || bookName.isEmpty())
         return {};
+
+    int searchChapter = chapter;
+    int searchVerse = verse;
+    QString searchMk = mk;
+
+    // Обработка маркеров с точками перенесена выше для корректного определения bookId
+    if (mk.contains(QLatin1Char('.'))) {
+        QStringList parts = mk.split(QLatin1Char('.'));
+        if (parts.size() == 2) {
+            // Формат: [стих.маркер] или [глава.маркер] - менее вероятно, но всё же
+            searchVerse = parts.at(0).toInt();
+            searchMk = parts.last();
+        }
+    }
 
     QStringList roots;
     roots << QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/modules");
@@ -1922,12 +1950,54 @@ QString Module::lookupFootnote(int book, int chapter, int verse, const QString &
                 QSqlDatabase::removeDatabase(conn);
                 continue;
             }
+            int bookId = 0;
+            {
+                QSqlQuery bq(db);
+                if (bq.exec(QStringLiteral("SELECT id, full_name, short_name FROM books"))) {
+                    QString normTarget = normalizeBookName(bookName);
+                    while (bq.next()) {
+                        QString fn = normalizeBookName(bq.value(1).toString());
+                        QString sn = normalizeBookName(bq.value(2).toString());
+                        if (fn == normTarget || sn == normTarget || fn.contains(normTarget) || normTarget.contains(fn)) {
+                            bookId = bq.value(0).toInt();
+                            break;
+                        }
+                    }
+                }
+            }
+
+            // Если маркер содержит точки, он может переопределить bookId (абсолютный маркер)
+            bool isAbsolute = false;
+            if (mk.contains(QLatin1Char('.'))) {
+                QStringList parts = mk.split(QLatin1Char('.'));
+                if (parts.size() >= 3) {
+                    if (parts.size() >= 4) {
+                        bookId = parts.at(0).toInt();
+                        searchChapter = parts.at(1).toInt();
+                        searchVerse = parts.at(2).toInt();
+                        searchMk = parts.last();
+                        isAbsolute = true;
+                    } else {
+                        searchChapter = parts.at(0).toInt();
+                        searchVerse = parts.at(1).toInt();
+                        searchMk = parts.last();
+                    }
+                }
+            }
+
+            // Для относительных сносок книга должна быть найдена.
+            // Для абсолютных (isAbsolute) допускается bookId = 0 (глобальные сноски).
+            if (bookId <= 0 && !isAbsolute)
+                continue;
+            if (bookId < 0)
+                continue;
+
             QSqlQuery q(db);
             q.prepare(QStringLiteral(
                 "SELECT text FROM verses WHERE book = ? AND chapter = ? AND verse = ? LIMIT 1"));
-            q.addBindValue(book);
-            q.addBindValue(chapter);
-            q.addBindValue(verse);
+            q.addBindValue(bookId);
+            q.addBindValue(searchChapter);
+            q.addBindValue(searchVerse);
             QString body;
             if (q.exec() && q.next())
                 body = q.value(0).toString();
@@ -1939,31 +2009,41 @@ QString Module::lookupFootnote(int book, int chapter, int verse, const QString &
 
             // Ищем блок с data-marker="mk" или заголовком [mk]
             {
-                const QString pat = QStringLiteral(
-                    "<div\\b[^>]*data-marker\\s*=\\s*[\"']%1[\"'][^>]*>([\\s\\S]*?)</div>")
-                                        .arg(QRegularExpression::escape(mk));
-                QRegularExpression re(pat, QRegularExpression::CaseInsensitiveOption);
-                const auto m = re.match(body);
-                if (m.hasMatch()) {
-                    QString html = m.captured(0);
-                    return QString::fromUtf8(
-                        "<div style='color:#3a2a14;line-height:1.45'>"
-                        "<div style='font-size:12px;color:#6a5a40;margin-bottom:6px'>"
-                        "Сноска <b>[%1]</b> · %2</div>%3</div>")
-                        .arg(mk.toHtmlEscaped(), name.toHtmlEscaped(), html);
+                // Пробуем найти по полному маркеру, затем по сокращенному
+                QStringList markersToTry = { mk, searchMk };
+                for (const QString &currentMk : markersToTry) {
+                    const QString pat = QStringLiteral(
+                        "<div\\b[^>]*data-marker\\s*=\\s*[\"']%1[\"'][^>]*>([\\s\\S]*?)</div>")
+                                             .arg(QRegularExpression::escape(currentMk));
+                    QRegularExpression re(pat, QRegularExpression::CaseInsensitiveOption);
+                    const auto m = re.match(body);
+                    if (m.hasMatch()) {
+                        QString html = m.captured(0);
+                        return QString::fromUtf8(
+                            "<div style='color:#3a2a14;line-height:1.45'>"
+                            "<div style='font-size:12px;color:#6a5a40;margin-bottom:6px'>"
+                            "Сноска <b>[%1]</b> · %2</div>%3</div>")
+                            .arg(mk.toHtmlEscaped(), name.toHtmlEscaped(), html);
+                    }
                 }
             }
             // fallback: [mk] в тексте
             {
-                const QString needle = QStringLiteral("[%1]").arg(mk);
-                if (body.contains(needle)) {
-                    // вернуть весь стих сносок (несколько статей через <hr/>)
-                    QString html = body;
-                    return QString::fromUtf8(
-                        "<div style='color:#3a2a14;line-height:1.45'>"
-                        "<div style='font-size:12px;color:#6a5a40;margin-bottom:6px'>"
-                        "Сноска <b>[%1]</b> · %2</div>%3</div>")
-                        .arg(mk.toHtmlEscaped(), name.toHtmlEscaped(), html);
+                // Пробуем найти [0.0.0.4], затем [4]
+                QStringList needles = {
+                    QStringLiteral("[%1]").arg(mk),
+                    QStringLiteral("[%1]").arg(searchMk)
+                };
+                for (const QString &needle : needles) {
+                    if (body.contains(needle)) {
+                        // вернуть весь стих сносок (несколько статей через <hr/>)
+                        QString html = body;
+                        return QString::fromUtf8(
+                            "<div style='color:#3a2a14;line-height:1.45'>"
+                            "<div style='font-size:12px;color:#6a5a40;margin-bottom:6px'>"
+                            "Сноска <b>[%1]</b> · %2</div>%3</div>")
+                            .arg(mk.toHtmlEscaped(), name.toHtmlEscaped(), html);
+                    }
                 }
             }
             // если маркер один на стих или не размечен — показать весь текст стиха

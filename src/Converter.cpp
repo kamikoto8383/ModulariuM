@@ -784,18 +784,25 @@ static QString cleanInlineHtml(QString html, bool strongLinks)
     html.replace(reIOpen, QStringLiteral("<i>"));
     html.replace(reBOpen, QStringLiteral("<b>"));
 
-    // Убираем все теги, кроме разрешённых
+    // Убираем все теги, кроме разрешённых (добавлены u, s, strike, center)
     static const QRegularExpression reOther(
-        QStringLiteral("<(?!/?(?:i|b|sup|sub|a|br|span)\\b)[^>]*>"),
+        QStringLiteral("<(?!/?(?:i|b|sup|sub|a|br|span|u|s|strike|center)\\b)[^>]*>"),
         QRegularExpression::CaseInsensitiveOption);
     html.replace(reOther, QStringLiteral(" "));
 
-    // span без красного стиля — снимаем обёртку
+    // span без красного стиля или других важных стилей — снимаем обёртку
     {
         static const QRegularExpression reBadSpanOpen(
-            QStringLiteral("<span\\b(?![^>]*c62828)[^>]*>"),
+            QStringLiteral("<span\\b(?![^>]*style\\s*=\\s*[\"'][^\"']*color\\s*:\\s*#?c62828[^\"']*[\"'])[^>]*>"),
             QRegularExpression::CaseInsensitiveOption);
-        html.replace(reBadSpanOpen, QString());
+        // Если span не содержит красный цвет, но содержит другие стили, мы могли бы оставить его,
+        // но для стабильности оставим только красный. Однако, пользователь просил "красиво",
+        // поэтому попробуем оставить span, если в нем есть хоть какой-то стиль,
+        // но красный нормализуем отдельно.
+        
+        // Пересмотренный подход: оставляем span, если в нем есть style.
+        // Но так как normalizeRedLetterHtml уже работает, мы просто убираем совсем пустые span.
+        
         static const QRegularExpression reEmptySpan(
             QStringLiteral("<span[^>]*>\\s*</span>"),
             QRegularExpression::CaseInsensitiveOption);
@@ -3257,8 +3264,10 @@ ConversionResult Converter::convertMyBible(const QString &sqliteFilePath, const 
                 ins.addBindValue(q.value(1).toInt());
                 ins.addBindValue(q.value(2).toInt());
                 QString vtext = q.value(3).toString();
-                if (vtext.contains(QLatin1Char('<')))
-                    vtext = normalizeRedLetterHtml(vtext);
+                if (vtext.contains(QLatin1Char('<'))) {
+                    // Используем общую функцию очистки для единообразия и красоты
+                    vtext = cleanInlineHtml(vtext, false);
+                }
                 ins.addBindValue(vtext);
                 ins.exec();
                 ++n;
@@ -3347,7 +3356,7 @@ ConversionResult Converter::convertMyBible(const QString &sqliteFilePath, const 
             for (int idx : it.value()) {
                 ++verse;
                 const Entry &e = entries[idx];
-                const QString html = QStringLiteral("<b style='font-size:1.15em'>%1</b><br/>%2")
+                const QString html = QStringLiteral("<div style='margin-bottom:1em;'><b style='font-size:1.2em; color:#2c1810;'>%1</b><br/><span style='color:#444; font-size:0.95em;'>%2</span></div>")
                                          .arg(e.topic.toHtmlEscaped(), e.def);
                 ins.addBindValue(bookId);
                 ins.addBindValue(verse);
@@ -3396,23 +3405,40 @@ ConversionResult Converter::convertMyBible(const QString &sqliteFilePath, const 
             }
         }
 
+        // Если имен книг нет, используем стандартный маппинг MyBible -> RU
+        if (bookNames.isEmpty()) {
+            static const QHash<int, QString> myBibleRu = {
+                {10,"Бытие"},{20,"Исход"},{30,"Левит"},{40,"Числа"},{50,"Второзаконие"},
+                {60,"Иисус Навин"},{70,"Судей"},{80,"Руфь"},{90,"1 Царств"},{100,"2 Царств"},
+                {110,"3 Царств"},{120,"4 Царств"},{130,"1 Паралипоменон"},{140,"2 Паралипоменон"},
+                {150,"Ездра"},{160,"Неемия"},{190,"Есфирь"},{220,"Иов"},{230,"Псалтирь"},
+                {240,"Притчи"},{250,"Екклесиаст"},{260,"Песнь Песней"},{290,"Исаия"},
+                {300,"Иеремия"},{310,"Плач Иеремии"},{330,"Иезекииль"},{340,"Даниил"},
+                {350,"Осия"},{360,"Иоиль"},{370,"Амос"},{380,"Авдий"},{390,"Иона"},
+                {400,"Михей"},{410,"Наум"},{420,"Аввакум"},{430,"Софония"},{440,"Аггей"},
+                {450,"Захария"},{460,"Малахия"},{470,"Матфей"},{480,"Марк"},{490,"Лука"},
+                {500,"Иоанн"},{510,"Деяния"},{520,"Иаков"},{530,"1 Петра"},{540,"2 Петра"},
+                {550,"1 Иоанна"},{560,"2 Иоанна"},{570,"3 Иоанна"},{580,"Иуда"},
+                {590,"Римлянам"},{600,"1 Коринфянам"},{610,"2 Коринфянам"},{620,"Галатам"},
+                {630,"Ефесянам"},{640,"Филиппийцам"},{650,"Колоссянам"},{660,"1 Фессалоникийцам"},
+                {670,"2 Фессалоникийцам"},{680,"1 Тимофею"},{690,"2 Тимофею"},{700,"Титу"},
+                {710,"Филимону"},{720,"Евреям"},{730,"Откровение"}
+            };
+            for (auto it = myBibleRu.begin(); it != myBibleRu.end(); ++it) {
+                bookNames.insert(it.key(), it.value());
+            }
+        }
+
         QSqlQuery q(db);
         // типичная схема MyBible commentaries
-        QString sql = QStringLiteral(
-            "SELECT book_number, chapter_number_from, verse_number_from, "
-            "chapter_number_to, verse_number_to, data FROM %1 "
-            "ORDER BY book_number, chapter_number_from, verse_number_from").arg(ctable);
+        QString sql = QStringLiteral("SELECT * FROM %1 ORDER BY book_number, chapter_number_from, verse_number_from").arg(ctable);
         if (!q.exec(sql)) {
-            // упрощённый вариант
-            sql = QStringLiteral("SELECT * FROM %1").arg(ctable);
-            if (!q.exec(sql)) {
-                r.message = QString::fromUtf8("Не удалось прочитать %1: %2")
-                                .arg(ctable, q.lastError().text());
-                out.close(); db.close();
-                QSqlDatabase::removeDatabase(outConn);
-                QSqlDatabase::removeDatabase(srcConn);
-                return r;
-            }
+            r.message = QString::fromUtf8("Не удалось прочитать %1: %2")
+                                 .arg(ctable, q.lastError().text());
+            out.close(); db.close();
+            QSqlDatabase::removeDatabase(outConn);
+            QSqlDatabase::removeDatabase(srcConn);
+            return r;
         }
 
         QSqlRecord rec = q.record();
@@ -3424,11 +3450,15 @@ ConversionResult Converter::convertMyBible(const QString &sqliteFilePath, const 
         int iVT = col("verse_number_to");
         int iData = col("data");
         if (iData < 0) iData = col("text");
+        if (iData < 0) iData = -1; // Ensure it's -1 if not found
         int iMarker = col("marker");
         if (iBook < 0) iBook = 0;
         if (iChF < 0) iChF = 1;
         if (iVF < 0) iVF = 2;
-        if (iData < 0) iData = rec.count() - 1;
+        if (iData < 0) {
+            // Если не нашли ни data, ни text, пробуем взять последнюю колонку
+            iData = rec.count() - 1;
+        }
 
         struct CRow {
             int book, ch, vs;
@@ -3453,8 +3483,8 @@ ConversionResult Converter::convertMyBible(const QString &sqliteFilePath, const 
                     mk = mk.mid(1, mk.size() - 2).trimmed();
                 if (!mk.isEmpty()) {
                     cr.text = QStringLiteral(
-                        "<div class='fn' data-marker='%1'>"
-                        "<b style='color:#6a4a20'>[%1]</b> %2</div>")
+                        "<div class='fn' data-marker='%1' style='margin-bottom:0.5em; padding-left:8px; border-left:2px solid #d4c4a8;'>"
+                        "<b style='color:#6a4a20; font-size:0.9em;'>[%1]</b> <span style='color:#2c1810;'>%2</span></div>")
                                   .arg(mk.toHtmlEscaped(), cr.text);
                 }
             }
