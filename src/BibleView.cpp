@@ -2068,22 +2068,43 @@ void BibleView::onAnchorClicked(const QUrl &url)
     {
         const QString scheme0 = url.scheme().toLower();
         if (scheme0 == QLatin1String("note")) {
-            QString mk = url.host();
+            // note://n/5  или  note://n/t  — path /5; не используем host (Qt: 5 → 0.0.0.5)
+            QString mk = url.path();
+            if (mk.startsWith(QLatin1Char('/')))
+                mk = mk.mid(1);
+            if (mk.startsWith(QLatin1String("n/")))
+                mk = mk.mid(2);
             if (mk.isEmpty()) {
-                mk = url.path();
-                if (mk.startsWith(QLatin1Char('/')))
-                    mk = mk.mid(1);
+                mk = url.host();
+                // 0.0.0.5 → 5
+                if (mk.contains(QLatin1Char('.'))) {
+                    const QStringList ip = mk.split(QLatin1Char('.'));
+                    bool allNum = true;
+                    for (const QString &p : ip) {
+                        bool ok = false; p.toInt(&ok);
+                        if (!ok) { allNum = false; break; }
+                    }
+                    if (allNum && !ip.isEmpty())
+                        mk = ip.last();
+                }
             }
             mk = QUrl::fromPercentEncoding(mk.toUtf8()).trimmed();
-            if (mk.isEmpty())
-                mk = url.toString().mid(QStringLiteral("note://").size());
+            if (mk.isEmpty()) {
+                QString s = url.toString();
+                const int slash = s.lastIndexOf(QLatin1Char('/'));
+                if (slash >= 0)
+                    mk = s.mid(slash + 1);
+            }
             const int book = m_currentBook;
             const int chapter = m_currentChapter;
             int verse = m_currentVerse;
             if (verse <= 0)
                 verse = 1;
             QString bookName = m_module ? m_module->bookNameById(book) : QString();
-            QString html = Module::lookupFootnote(bookName, chapter, verse, mk);
+            QString prefMod;
+            if (m_module)
+                prefMod = m_module->name();
+            QString html = Module::lookupFootnote(bookName, chapter, verse, mk, prefMod);
             html.replace(QStringLiteral("%COLOR_RED%"), QStringLiteral("#c62828"));
             html.replace(QStringLiteral("%COLOR_BLUE%"), QStringLiteral("#1565c0"));
             html.replace(QStringLiteral("%COLOR_BLACK%"), QStringLiteral("#1a120a"));

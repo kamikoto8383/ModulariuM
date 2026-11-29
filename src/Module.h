@@ -79,7 +79,8 @@ public:
     /** Подобрать номер Стронга по форме слова / русской глоссе */
     static QString lookupStrongByWord(const QString &orig, const QString &gloss);
     /** Сноска из модулей type=footnotes: book/chapter/verse + marker (1, t, …) */
-    static QString lookupFootnote(const QString &bookName, int chapter, int verse, const QString &marker);
+    static QString lookupFootnote(const QString &bookName, int chapter, int verse, const QString &marker,
+                              const QString &preferredModuleName = QString());
     static QString lookupGloss(const QString &greekWord);
     static QVector<CrossRef> lookupCrossRefs(int book, int chapter, int verse);
     static QString bookAbbr(int bookId);

@@ -5,12 +5,14 @@
 #include <QHash>
 #include <QCoreApplication>
 #include <QFile>
+#include <QFileInfo>
 #include <QSet>
 #include <QSqlError>
 #include <QSqlRecord>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QFile>
+#include <QFileInfo>
 #include <QUrl>
 #include <QUrlQuery>
 #include <QDir>
@@ -1324,7 +1326,7 @@ QString Module::getChapterText(int book, int chapter, const QString &highlightQu
                 out += text.mid(pos, from - pos);
                 const QString mk = m.captured(1);
                 out += QString(
-                    QStringLiteral("<a href=\"note://%1\" style=\"color:#8B4513;font-weight:700;"
+                    QStringLiteral("<a href=\"note://n/%1\" style=\"color:#8B4513;font-weight:700;"
                     "text-decoration:none;\" title=\"Сноска [%1]\">[%1]</a>")
                     .arg(mk.toHtmlEscaped()));
                 pos = int(m.capturedEnd());
@@ -1876,12 +1878,28 @@ static QString normalizeBookName(QString name)
     return name.trimmed();
 }
 
-QString Module::lookupFootnote(const QString &bookName, int chapter, int verse, const QString &marker)
+QString Module::lookupFootnote(const QString &bookName, int chapter, int verse, const QString &marker,
+                               const QString &preferredModuleName)
 {
     QString mk = marker.trimmed();
     if (mk.startsWith(QLatin1Char('[')) && mk.endsWith(QLatin1Char(']')))
         mk = mk.mid(1, mk.size() - 2).trimmed();
     if (mk.isEmpty() || bookName.isEmpty())
+        return {};
+
+    // Qt QUrl: note://5 → host 0.0.0.5 — последний октет
+    if (mk.contains(QLatin1Char('.'))) {
+        const QStringList ipParts = mk.split(QLatin1Char('.'));
+        bool allNum = !ipParts.isEmpty();
+        for (const QString &p : ipParts) {
+            bool ok = false;
+            p.toInt(&ok);
+            if (!ok) { allNum = false; break; }
+        }
+        if (allNum)
+            mk = ipParts.last();
+    }
+    if (mk.isEmpty())
         return {};
 
     int searchChapter = chapter;
@@ -1912,6 +1930,30 @@ QString Module::lookupFootnote(const QString &bookName, int chapter, int verse, 
         const auto dirs = d.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
         for (const QString &name : dirs)
             moduleDirs << d.absoluteFilePath(name);
+    }
+
+    // Сначала модуль, который открыт в окне — иначе сноски NRT путаются с «Радостной вестью»
+    if (!preferredModuleName.isEmpty()) {
+        const QString pref = preferredModuleName.trimmed().toLower();
+        std::stable_sort(moduleDirs.begin(), moduleDirs.end(), [&](const QString &a, const QString &b) {
+            auto score = [&](const QString &dir) {
+                const QString base = QFileInfo(dir).fileName().toLower();
+                const QString jsonPath = dir + QStringLiteral("/module.json");
+                QString nm = base;
+                QFile jf(jsonPath);
+                if (jf.open(QIODevice::ReadOnly)) {
+                    const QJsonDocument doc = QJsonDocument::fromJson(jf.readAll());
+                    if (doc.isObject())
+                        nm = doc.object().value(QStringLiteral("name")).toString().toLower();
+                }
+                if (nm == pref || base == pref)
+                    return 0;
+                if (nm.contains(pref) || pref.contains(nm) || base.contains(pref))
+                    return 1;
+                return 2;
+            };
+            return score(a) < score(b);
+        });
     }
 
     for (const QString &dir : moduleDirs) {
@@ -1993,14 +2035,40 @@ QString Module::lookupFootnote(const QString &bookName, int chapter, int verse, 
                 continue;
 
             QSqlQuery q(db);
+            // Сначала точный стих, затем вся глава (сноски MyBible часто на verse=0 или другом стихе)
+            QString body;
             q.prepare(QStringLiteral(
                 "SELECT text FROM verses WHERE book = ? AND chapter = ? AND verse = ? LIMIT 1"));
             q.addBindValue(bookId);
             q.addBindValue(searchChapter);
             q.addBindValue(searchVerse);
-            QString body;
             if (q.exec() && q.next())
                 body = q.value(0).toString();
+            if (body.isEmpty()
+                || (!body.contains(QStringLiteral("[%1]").arg(searchMk))
+                    && !body.contains(QStringLiteral("data-marker='%1'").arg(searchMk))
+                    && !body.contains(QStringLiteral("data-marker=\"%1\"").arg(searchMk)))) {
+                q.prepare(QStringLiteral(
+                    "SELECT text FROM verses WHERE book = ? AND chapter = ? ORDER BY verse"));
+                q.addBindValue(bookId);
+                q.addBindValue(searchChapter);
+                QString acc;
+                if (q.exec()) {
+                    while (q.next()) {
+                        const QString piece = q.value(0).toString();
+                        if (piece.contains(QStringLiteral("[%1]").arg(searchMk))
+                            || piece.contains(QStringLiteral("data-marker='%1'").arg(searchMk))
+                            || piece.contains(QStringLiteral("data-marker=\"%1\"").arg(searchMk))) {
+                            body = piece;
+                            break;
+                        }
+                        acc += piece;
+                        acc += QLatin1Char('\n');
+                    }
+                }
+                if (body.isEmpty())
+                    body = acc;
+            }
             db.close();
             QSqlDatabase::removeDatabase(conn);
 
@@ -2056,11 +2124,119 @@ QString Module::lookupFootnote(const QString &bookName, int chapter, int verse, 
             }
         }
     }
+    // Сноски внутри библейского модуля (NRT и т.п.)
+    for (const QString &dir : moduleDirs) {
+        const QString jsonPath = dir + QStringLiteral("/module.json");
+        if (!QFile::exists(jsonPath))
+            continue;
+        QFile jf(jsonPath);
+        if (!jf.open(QIODevice::ReadOnly))
+            continue;
+        const QJsonDocument doc = QJsonDocument::fromJson(jf.readAll());
+        jf.close();
+        if (!doc.isObject())
+            continue;
+        const QString type = doc.object().value(QStringLiteral("type")).toString().toLower();
+        const QString name = doc.object().value(QStringLiteral("name")).toString();
+        if (type.contains(QLatin1String("footnote"))
+            || type.contains(QString::fromUtf8("сноск"))
+            || type.contains(QLatin1String("apparatus")))
+            continue;
+        // Только открытый модуль — не подставлять сноски из другого перевода
+        if (!preferredModuleName.isEmpty()) {
+            const QString pref = preferredModuleName.trimmed().toLower();
+            const QString base = QFileInfo(dir).fileName().toLower();
+            const QString nm = name.toLower();
+            if (nm != pref && base != pref
+                && !nm.contains(pref) && !pref.contains(nm)
+                && !base.contains(pref))
+                continue;
+        }
+        const QString dbPath = dir + QStringLiteral("/data.sqlite");
+        if (!QFile::exists(dbPath))
+            continue;
+        const QString conn = QStringLiteral("fn_bibl_") + QUuid::createUuid().toString(QUuid::Id128);
+        QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), conn);
+        db.setDatabaseName(dbPath);
+        db.setConnectOptions(QStringLiteral("QSQLITE_OPEN_READONLY"));
+        if (!db.open()) {
+            QSqlDatabase::removeDatabase(conn);
+            continue;
+        }
+        int bookId = 0;
+        {
+            QSqlQuery bq(db);
+            if (bq.exec(QStringLiteral("SELECT id, full_name, short_name FROM books"))) {
+                const QString normTarget = normalizeBookName(bookName);
+                while (bq.next()) {
+                    const QString fn = normalizeBookName(bq.value(1).toString());
+                    const QString sn = normalizeBookName(bq.value(2).toString());
+                    if (fn == normTarget || sn == normTarget
+                        || fn.contains(normTarget) || normTarget.contains(fn)) {
+                        bookId = bq.value(0).toInt();
+                        break;
+                    }
+                }
+            }
+        }
+        if (bookId <= 0) {
+            db.close();
+            QSqlDatabase::removeDatabase(conn);
+            continue;
+        }
+        QSqlQuery q(db);
+        q.prepare(QStringLiteral(
+            "SELECT text FROM verses WHERE book = ? AND chapter = ? ORDER BY verse"));
+        q.addBindValue(bookId);
+        q.addBindValue(searchChapter);
+        QString found;
+        const QString needle = QStringLiteral("[%1]").arg(searchMk);
+        if (q.exec()) {
+            while (q.next()) {
+                const QString body = q.value(0).toString();
+                const int pos = body.indexOf(needle);
+                if (pos < 0)
+                    continue;
+                int from = pos + needle.size();
+                int to = body.size();
+                // следующий маркер [N]
+                for (int j = from; j + 2 < body.size(); ++j) {
+                    if (body.at(j) == QLatin1Char('[') && body.at(j + 1).isDigit()) {
+                        int k = j + 1;
+                        while (k < body.size() && body.at(k).isDigit())
+                            ++k;
+                        if (k < body.size() && body.at(k) == QLatin1Char(']')) {
+                            to = j;
+                            break;
+                        }
+                    }
+                }
+                QString snippet = body.mid(from, to - from);
+                snippet.replace(QRegularExpression(QStringLiteral("<[^>]+>")), QStringLiteral(" "));
+                snippet = snippet.simplified();
+                if (snippet.size() > 2) {
+                    found = QStringLiteral("<b>%1</b> %2")
+                                .arg(needle.toHtmlEscaped(), snippet.toHtmlEscaped());
+                    break;
+                }
+            }
+        }
+        db.close();
+        QSqlDatabase::removeDatabase(conn);
+        if (!found.isEmpty()) {
+            return QString::fromUtf8(
+                "<div style='color:#3a2a14;line-height:1.45'>"
+                "<div style='font-size:12px;color:#6a5a40;margin-bottom:6px'>"
+                "Сноска <b>[%1]</b> · %2</div>%3</div>")
+                .arg(searchMk.toHtmlEscaped(), name.toHtmlEscaped(), found);
+        }
+    }
+
     return QString::fromUtf8(
         "<i>Сноска [%1] не найдена.</i><br/>"
         "<span style='color:#666;font-size:12px'>"
-        "Установите модуль сносок (категория «Сноски») и переконвертируйте его.</span>")
-        .arg(mk.toHtmlEscaped());
+        "Текст сноски не найден в модуле.</span>")
+        .arg(searchMk.toHtmlEscaped());
 }
 
 QString Module::lookupStrongGloss(const QString &strongNum)
