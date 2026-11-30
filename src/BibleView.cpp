@@ -291,31 +291,73 @@ static bool booksMatch(const QString &a, const QString &b)
 {
     if (a.isEmpty() || b.isEmpty())
         return false;
-    const QString na = a.toLower().simplified();
-    const QString nb = b.toLower().simplified();
-    if (na == nb)
+    const QString ca = normalizeRuBookAlias(a).toLower().simplified();
+    const QString cb = normalizeRuBookAlias(b).toLower().simplified();
+    if (ca == cb)
         return true;
-    if (na.contains(nb) || nb.contains(na))
-        return true;
-    // «К Колоссянам» vs «Колоссянам»
-    QString xa = na;
-    QString xb = nb;
-    xa.remove(QString::fromUtf8("к "));
-    xb.remove(QString::fromUtf8("к "));
-    xa.remove(QString::fromUtf8("от "));
-    xb.remove(QString::fromUtf8("от "));
-    xa.remove(QString::fromUtf8("-е "));
-    xb.remove(QString::fromUtf8("-е "));
-    xa.remove(QString::fromUtf8("-я "));
-    xb.remove(QString::fromUtf8("-я "));
-    return xa.contains(xb) || xb.contains(xa);
+    auto strip = [](QString s) {
+        s = s.toLower().simplified();
+        if (s.startsWith(QString::fromUtf8("к ")))
+            s = s.mid(2).trimmed();
+        if (s.startsWith(QString::fromUtf8("от ")))
+            s = s.mid(3).trimmed();
+        s.replace(QString::fromUtf8("ё"), QString::fromUtf8("е"));
+        s.remove(QLatin1Char('.'));
+        return s.simplified();
+    };
+    return strip(a) == strip(b);
 }
 
-/** Собирает стих (или диапазон) во всех установленных переводах Библии. */
-static QString htmlAllTranslations(const QString &bookName, int chapter, int verseFrom, int verseTo)
+/** Если в «стихе» лежит вся глава — оставляем только нужный номер. */
+static QString clipToSingleVerse(QString text, int verse)
+{
+    if (text.trimmed().isEmpty() || verse <= 0)
+        return text;
+
+    text.replace(QRegularExpression(
+                     QStringLiteral(R"(^\s*(?:<sup\b[^>]*>\s*)?%1(?:\s*</sup>)?\s*)").arg(verse),
+                     QRegularExpression::CaseInsensitiveOption),
+                 QString());
+
+    const int next = verse + 1;
+    const QRegularExpression reNext(
+        QStringLiteral(
+            R"((?:^|[\s>\[])(?:<sup\b[^>]*>\s*)?%1(?:\s*</sup>)?(?:\s*[\]:]|\s+(?=[«"(\[А-ЯA-Z])))")
+            .arg(next),
+        QRegularExpression::CaseInsensitiveOption);
+
+    const auto m = reNext.match(text);
+    if (m.hasMatch())
+        text = text.left(int(m.capturedStart())).trimmed();
+
+    if (text.length() > 600) {
+        const QRegularExpression reHard(QStringLiteral(R"(\s%1\s+)").arg(next));
+        const auto mh = reHard.match(text);
+        if (mh.hasMatch())
+            text = text.left(int(mh.capturedStart())).trimmed();
+    }
+    return text.trimmed();
+}
+
+static bool isSynodalLikeName(const QString &name)
+{
+    const QString n = name.toLower();
+    return n.contains(QString::fromUtf8("синодальн"))
+        || n.contains(QLatin1String("synodal"));
+}
+
+/** Собирает стих во всех переводах: книга через findBookIdMatching (без путаницы Иоанна). */
+static QString htmlAllTranslations(Module *sourceMod, int sourceBookId,
+                                   int chapter, int verseFrom, int verseTo)
 {
     if (verseTo < verseFrom)
         verseTo = verseFrom;
+    if (!sourceMod || sourceBookId <= 0 || chapter <= 0)
+        return QString::fromUtf8("<p style='color:#666'>Некорректная ссылка на стих.</p>");
+
+    const QString bookName = sourceMod->bookNameById(sourceBookId);
+    const QString sourceName = sourceMod->name();
+    const bool sourceIsSynodal = isSynodalLikeName(sourceName);
 
     QString refLabel = bookName;
     if (verseFrom == verseTo)
@@ -347,28 +389,29 @@ static QString htmlAllTranslations(const QString &bookName, int chapter, int ver
                 continue;
             seenNames.insert(modName);
 
-            int bookId = -1;
-            for (const auto &bi : mod.books()) {
-                if (booksMatch(bi.fullName, bookName) || booksMatch(bi.shortName, bookName)) {
-                    bookId = bi.id;
-                    break;
-                }
-            }
+            if (modName == sourceName)
+                continue;
+            if (sourceIsSynodal && isSynodalLikeName(modName))
+                continue;
+
+            const int bookId = mod.findBookIdMatching(sourceMod, sourceBookId);
             if (bookId < 0)
                 continue;
 
             QString versesHtml;
             for (int v = verseFrom; v <= verseTo; ++v) {
-                QString t = mod.getVerseText(bookId, chapter, v);
-                if (t.isEmpty())
+                QString vt = mod.getVerseText(bookId, chapter, v);
+                if (vt.trimmed().isEmpty())
                     continue;
-                // убрать грубый HTML для компактности
-                t.replace(QRegularExpression(QStringLiteral("<br\\s*/?>"), QRegularExpression::CaseInsensitiveOption),
-                          QStringLiteral(" "));
+                vt.replace(QRegularExpression(QStringLiteral("<br\\s*/?>"),
+                                              QRegularExpression::CaseInsensitiveOption),
+                           QStringLiteral(" "));
+                if (verseFrom == verseTo)
+                    vt = clipToSingleVerse(vt, v);
                 versesHtml += QStringLiteral(
                     "<div style='margin:0.25em 0'><sup style='color:#8a5a2b;font-weight:700'>%1</sup> %2</div>")
                                   .arg(v)
-                                  .arg(t);
+                                  .arg(vt);
             }
             if (versesHtml.isEmpty())
                 continue;
@@ -398,6 +441,40 @@ static QString htmlAllTranslations(const QString &bookName, int chapter, int ver
     }
     return html;
 }
+
+/** По имени книги: находим модуль-источник и делегируем в findBookIdMatching. */
+static QString htmlAllTranslations(const QString &bookName, int chapter, int verseFrom, int verseTo)
+{
+    if (bookName.trimmed().isEmpty() || chapter <= 0)
+        return QString::fromUtf8("<p style='color:#666'>Некорректная ссылка на стих.</p>");
+
+    QStringList roots;
+    roots << QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/modules");
+    roots << QDir::homePath() + QStringLiteral("/.config/bibleapp/modules");
+    roots << QDir::homePath() + QStringLiteral("/.local/share/bibleapp/modules");
+    roots << QCoreApplication::applicationDirPath() + QStringLiteral("/../share/bibleapp/modules");
+    roots << QStringLiteral("/usr/share/bibleapp/modules");
+
+    for (const QString &root : roots) {
+        QDir dir(root);
+        if (!dir.exists())
+            continue;
+        for (const QString &folder : dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+            Module mod(dir.absoluteFilePath(folder));
+            if (!mod.isValid() || !mod.isBibleText())
+                continue;
+            for (const auto &bi : mod.books()) {
+                if (booksMatch(bi.fullName, bookName) || booksMatch(bi.shortName, bookName)) {
+                    return htmlAllTranslations(&mod, bi.id, chapter, verseFrom, verseTo);
+                }
+            }
+        }
+    }
+    return QString::fromUtf8(
+        "<p style='color:#666'>Книга «%1» не найдена ни в одном установленном переводе.</p>")
+        .arg(bookName.toHtmlEscaped());
+}
+
 
 /** Делает кликабельными ссылки вида «1 Кор 1:30», «Кол 1:15-17». */
 static QString linkifyBibleRefs(const QString &html)
@@ -2279,6 +2356,35 @@ void BibleView::showVerseMenu(int book, int chapter, int verse)
     // Меню после отпускания клика по ссылке — иначе QTextBrowser сразу закрывает popup
     QTimer::singleShot(0, this, [this, book, chapter, verse, bookName, plain, globalPos]() {
         QMenu menu(this);
+        // Скруглённое «бумажное» меню (на Linux нужен translucent + без рамки)
+        menu.setWindowFlags(menu.windowFlags() | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint);
+        menu.setAttribute(Qt::WA_TranslucentBackground);
+        menu.setStyleSheet(QStringLiteral(
+            "QMenu {"
+            "  background-color: #f7f0e0;"
+            "  color: #1a120a;"
+            "  border: 1px solid #c4a882;"
+            "  border-radius: 10px;"
+            "  padding: 6px 4px;"
+            "}"
+            "QMenu::item {"
+            "  background: transparent;"
+            "  color: #1a120a;"
+            "  padding: 8px 22px 8px 18px;"
+            "  border-radius: 6px;"
+            "  margin: 2px 6px;"
+            "}"
+            "QMenu::item:selected {"
+            "  background-color: #e8d5b5;"
+            "  color: #1a120a;"
+            "}"
+            "QMenu::item:disabled { color: #a09080; }"
+            "QMenu::separator {"
+            "  height: 1px;"
+            "  background: #d4c4a8;"
+            "  margin: 4px 10px;"
+            "}"
+        ));
         QAction *actCompare = menu.addAction(QString::fromUtf8("Сравнить переводы"));
         QAction *actCopy = menu.addAction(QString::fromUtf8("Копировать стих"));
         QAction *actComment = menu.addAction(QString::fromUtf8("Посмотреть комментарий по стиху"));
@@ -2288,7 +2394,7 @@ void BibleView::showVerseMenu(int book, int chapter, int verse)
             return;
 
         if (chosen == actCompare) {
-            showWordInfo(htmlAllTranslations(bookName, chapter, verse, verse));
+            showWordInfo(htmlAllTranslations(m_module, book, chapter, verse, verse));
             return;
         }
         if (chosen == actCopy) {

@@ -285,16 +285,9 @@ int Module::findBookIdMatching(const Module *other, int otherBookId) const
             return b.id;
     }
 
-    // Тот же числовой id
-    for (const auto &b : m_books) {
-        if (b.id == otherBookId)
-            return b.id;
-    }
-
-    // Тот же порядковый номер книги в списке модуля
-    if (otherIndex >= 0 && otherIndex < m_books.size())
-        return m_books.at(otherIndex).id;
-
+    // Не используем «тот же id» / «тот же индекс» — у MyBible и 1–66 нумерация разная,
+    // а порядок книг в NT-only модулях не совпадает с полной Библией.
+    Q_UNUSED(otherIndex);
     return -1;
 }
 
