@@ -1338,8 +1338,8 @@ QString Module::getChapterText(int book, int chapter, const QString &highlightQu
                     "<a href='v://%2/%3/%1' style='color:#8a5a2b; text-decoration:none;' "
                     "title='Параллельные места'>"
                     "<sup style='font-weight:700; font-size:0.75em;'>%1</sup></a>"
-                    "<a href='verseact:%2:%3:%1' style='color:#9a7a50;text-decoration:none;"
-                    "font-size:0.7em;margin-left:2px;vertical-align:super;' "
+                    "<a href='verseact:%2:%3:%1' style='color:#d4891a;text-decoration:none;"
+                    "font-size:1.1em;margin-left:4px;vertical-align:middle;opacity:0.95;' "
                     "title='Действия со стихом'>🔍</a>&nbsp;")
                     .arg(v).arg(book).arg(chapter);
                 result += QString(
@@ -1366,8 +1366,8 @@ QString Module::getChapterText(int book, int chapter, const QString &highlightQu
         } else if (textHasNum) {
             numberHtml = QString(
                 "<a name='v%1'></a>"
-                "<a href='verseact:%2:%3:%1' style='color:#9a7a50;text-decoration:none;"
-                "font-size:0.7em;margin-left:2px;vertical-align:super;' "
+                "<a href='verseact:%2:%3:%1' style='color:#d4891a;text-decoration:none;"
+                "font-size:1.1em;margin-left:4px;vertical-align:middle;opacity:0.95;' "
                 "title='Действия со стихом'>🔍</a>&nbsp;")
                 .arg(v).arg(book).arg(chapter);
         } else {
@@ -1376,8 +1376,8 @@ QString Module::getChapterText(int book, int chapter, const QString &highlightQu
                 "<a href='v://%2/%3/%1' style='color:#8a5a2b; text-decoration:none;' "
                 "title='Параллельные места'>"
                 "<sup style='font-weight:700; font-size:0.75em;'>%1</sup></a>"
-                "<a href='verseact:%2:%3:%1' style='color:#9a7a50;text-decoration:none;"
-                "font-size:0.7em;margin-left:2px;vertical-align:super;' "
+                "<a href='verseact:%2:%3:%1' style='color:#d4891a;text-decoration:none;"
+                "font-size:1.1em;margin-left:4px;vertical-align:middle;opacity:0.95;' "
                 "title='Действия со стихом'>🔍</a>&nbsp;")
                 .arg(v).arg(book).arg(chapter);
         }

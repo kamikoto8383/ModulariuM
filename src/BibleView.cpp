@@ -2361,9 +2361,9 @@ void BibleView::showVerseMenu(int book, int chapter, int verse)
         menu.setAttribute(Qt::WA_TranslucentBackground);
         menu.setStyleSheet(QStringLiteral(
             "QMenu {"
-            "  background-color: #f7f0e0;"
+            "  background-color: #fffdf8;"
             "  color: #1a120a;"
-            "  border: 1px solid #c4a882;"
+            "  border: 1px solid #8a6a3a;"
             "  border-radius: 10px;"
             "  padding: 6px 4px;"
             "}"
@@ -2375,19 +2375,19 @@ void BibleView::showVerseMenu(int book, int chapter, int verse)
             "  margin: 2px 6px;"
             "}"
             "QMenu::item:selected {"
-            "  background-color: #e8d5b5;"
+            "  background-color: #f0c878;"
             "  color: #1a120a;"
             "}"
             "QMenu::item:disabled { color: #a09080; }"
             "QMenu::separator {"
             "  height: 1px;"
-            "  background: #d4c4a8;"
+            "  background: #c4a882;"
             "  margin: 4px 10px;"
             "}"
         ));
         QAction *actCompare = menu.addAction(QString::fromUtf8("Сравнить переводы"));
         QAction *actCopy = menu.addAction(QString::fromUtf8("Копировать стих"));
-        QAction *actComment = menu.addAction(QString::fromUtf8("Посмотреть комментарий по стиху"));
+        QAction *actComment = menu.addAction(QString::fromUtf8("Комментарии и толкования"));
 
         QAction *chosen = menu.exec(globalPos);
         if (!chosen)
