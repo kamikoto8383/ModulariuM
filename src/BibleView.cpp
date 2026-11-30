@@ -1,4 +1,6 @@
 #include <QUrl>
+#include <QPair>
+#include <functional>
 #include <QCoreApplication>
 #include <QStandardPaths>
 #include <QDir>
@@ -23,7 +25,10 @@
 #include <QFontDatabase>
 #include <QTextBrowser>
 #include <QToolBar>
+#include <QToolButton>
 #include <QMainWindow>
+#include <QSize>
+#include <QWidget>
 #include <QEasingCurve>
 #include <QWheelEvent>
 #include <QPropertyAnimation>
@@ -44,6 +49,10 @@
 #include <QSplitter>
 #include <QTimer>
 #include <QMenu>
+#include <QCursor>
+#include <QClipboard>
+#include <QApplication>
+#include <QGuiApplication>
 #include <QAction>
 #include <QTextCursor>
 #include <QScrollBar>
@@ -185,7 +194,263 @@ protected:
 
 // Плавная прокрутка колёсиком мыши для QTextBrowser
 
-/** Отдельное окно перевода / сноски — системная рамка (свернуть/развернуть/закрыть). */
+// ---------------------------------------------------------------------------
+// Ссылки на стихи в сносках → все переводы
+// ---------------------------------------------------------------------------
+
+static QString normalizeRuBookAlias(QString s)
+{
+    s = s.trimmed();
+    s.replace(QChar(0x00A0), QLatin1Char(' '));
+    s.replace(QRegularExpression(QStringLiteral("\\s+")), QStringLiteral(" "));
+    // убрать точку в конце «Притч.»
+    if (s.endsWith(QLatin1Char('.')))
+        s.chop(1);
+    s = s.trimmed();
+    const QString low = s.toLower();
+
+    static const struct { const char *key; const char *name; } kMap[] = {
+        {"быт", "Бытие"}, {"бытие", "Бытие"},
+        {"исх", "Исход"}, {"исход", "Исход"},
+        {"лев", "Левит"}, {"левит", "Левит"},
+        {"чис", "Числа"}, {"числа", "Числа"},
+        {"втор", "Второзаконие"}, {"второзаконие", "Второзаконие"},
+        {"нав", "Иисус Навин"}, {"ис.нав", "Иисус Навин"},
+        {"суд", "Судьи"}, {"судьи", "Судьи"},
+        {"руф", "Руфь"}, {"руфь", "Руфь"},
+        {"1 цар", "1 Царств"}, {"2 цар", "2 Царств"}, {"3 цар", "3 Царств"}, {"4 цар", "4 Царств"},
+        {"1 пар", "1 Паралипоменон"}, {"2 пар", "2 Паралипоменон"},
+        {"езд", "Ездра"}, {"ездра", "Ездра"},
+        {"неем", "Неемия"}, {"неемия", "Неемия"},
+        {"есф", "Есфирь"}, {"есфирь", "Есфирь"},
+        {"иов", "Иов"},
+        {"пс", "Псалтирь"}, {"псалом", "Псалтирь"}, {"псалтирь", "Псалтирь"}, {"пс.", "Псалтирь"},
+        {"притч", "Притчи"}, {"прит", "Притчи"}, {"притчи", "Притчи"},
+        {"еккл", "Екклесиаст"}, {"екклесиаст", "Екклесиаст"},
+        {"песн", "Песнь Песней"}, {"песнь", "Песнь Песней"},
+        {"ис", "Исаия"}, {"исаия", "Исаия"}, {"ис.", "Исаия"},
+        {"иер", "Иеремия"}, {"иеремия", "Иеремия"},
+        {"плач", "Плач Иеремии"},
+        {"иез", "Иезекииль"}, {"иезекииль", "Иезекииль"},
+        {"дан", "Даниил"}, {"даниил", "Даниил"},
+        {"ос", "Осия"}, {"осия", "Осия"},
+        {"иоил", "Иоиль"}, {"иоиль", "Иоиль"},
+        {"ам", "Амос"}, {"амос", "Амос"},
+        {"авд", "Авдий"}, {"авдий", "Авдий"},
+        {"ион", "Иона"}, {"иона", "Иона"},
+        {"мих", "Михей"}, {"михей", "Михей"},
+        {"наум", "Наум"},
+        {"авв", "Аввакум"}, {"аввакум", "Аввакум"},
+        {"соф", "Софония"}, {"софония", "Софония"},
+        {"агг", "Аггей"}, {"аггей", "Аггей"},
+        {"зах", "Захария"}, {"захария", "Захария"},
+        {"мал", "Малахия"}, {"малахия", "Малахия"},
+        {"мф", "От Матфея"}, {"матф", "От Матфея"}, {"матфей", "От Матфея"}, {"от матфея", "От Матфея"},
+        {"мк", "От Марка"}, {"марк", "От Марка"}, {"от марка", "От Марка"},
+        {"лк", "От Луки"}, {"лук", "От Луки"}, {"луки", "От Луки"}, {"от луки", "От Луки"},
+        {"ин", "От Иоанна"}, {"иоан", "От Иоанна"}, {"от иоанна", "От Иоанна"},
+        {"деян", "Деяния"}, {"деяния", "Деяния"},
+        {"иак", "Иакова"}, {"иаков", "Иакова"},
+        {"1 пет", "1-е Петра"}, {"2 пет", "2-е Петра"},
+        {"1 ин", "1-е Иоанна"}, {"2 ин", "2-е Иоанна"}, {"3 ин", "3-е Иоанна"},
+        {"иуд", "Иуды"}, {"иуда", "Иуды"},
+        {"рим", "К Римлянам"}, {"римлянам", "К Римлянам"},
+        {"1 кор", "1-е Коринфянам"}, {"2 кор", "2-е Коринфянам"},
+        {"кор", "1-е Коринфянам"},
+        {"гал", "К Галатам"}, {"галатам", "К Галатам"},
+        {"еф", "К Ефесянам"}, {"ефес", "К Ефесянам"}, {"ефесянам", "К Ефесянам"},
+        {"флп", "К Филиппийцам"}, {"филип", "К Филиппийцам"},
+        {"кол", "К Колоссянам"}, {"колос", "К Колоссянам"}, {"колоссянам", "К Колоссянам"},
+        {"1 фес", "1-е Фессалоникийцам"}, {"2 фес", "2-е Фессалоникийцам"},
+        {"1 тим", "1-е Тимофею"}, {"2 тим", "2-е Тимофею"},
+        {"тит", "К Титу"}, {"титу", "К Титу"},
+        {"флм", "К Филимону"}, {"филимон", "К Филимону"},
+        {"евр", "К Евреям"}, {"евреям", "К Евреям"},
+        {"откр", "Откровение"}, {"откровение", "Откровение"}, {"апок", "Откровение"},
+        {"прем", "Премудрость Соломона"}, {"сир", "Премудрость Сираха"},
+        {"тов", "Товит"}, {"иудиф", "Иудифь"}, {"вар", "Варух"},
+    };
+    for (const auto &e : kMap) {
+        if (low == QLatin1String(e.key) || low.startsWith(QLatin1String(e.key)))
+            return QString::fromUtf8(e.name);
+    }
+    // «1 кор» с пробелом уже в low; «1кор»
+    QString compact = low;
+    compact.remove(QLatin1Char(' '));
+    compact.remove(QLatin1Char('.'));
+    for (const auto &e : kMap) {
+        QString k = QString::fromUtf8(e.key);
+        k.remove(QLatin1Char(' '));
+        if (compact == k || compact.startsWith(k))
+            return QString::fromUtf8(e.name);
+    }
+    return s; // как есть
+}
+
+static bool booksMatch(const QString &a, const QString &b)
+{
+    if (a.isEmpty() || b.isEmpty())
+        return false;
+    const QString na = a.toLower().simplified();
+    const QString nb = b.toLower().simplified();
+    if (na == nb)
+        return true;
+    if (na.contains(nb) || nb.contains(na))
+        return true;
+    // «К Колоссянам» vs «Колоссянам»
+    QString xa = na;
+    QString xb = nb;
+    xa.remove(QString::fromUtf8("к "));
+    xb.remove(QString::fromUtf8("к "));
+    xa.remove(QString::fromUtf8("от "));
+    xb.remove(QString::fromUtf8("от "));
+    xa.remove(QString::fromUtf8("-е "));
+    xb.remove(QString::fromUtf8("-е "));
+    xa.remove(QString::fromUtf8("-я "));
+    xb.remove(QString::fromUtf8("-я "));
+    return xa.contains(xb) || xb.contains(xa);
+}
+
+/** Собирает стих (или диапазон) во всех установленных переводах Библии. */
+static QString htmlAllTranslations(const QString &bookName, int chapter, int verseFrom, int verseTo)
+{
+    if (verseTo < verseFrom)
+        verseTo = verseFrom;
+
+    QString refLabel = bookName;
+    if (verseFrom == verseTo)
+        refLabel += QStringLiteral(" %1:%2").arg(chapter).arg(verseFrom);
+    else
+        refLabel += QStringLiteral(" %1:%2–%3").arg(chapter).arg(verseFrom).arg(verseTo);
+
+    QStringList roots;
+    roots << QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/modules");
+    roots << QDir::homePath() + QStringLiteral("/.config/bibleapp/modules");
+    roots << QDir::homePath() + QStringLiteral("/.local/share/bibleapp/modules");
+    roots << QCoreApplication::applicationDirPath() + QStringLiteral("/../share/bibleapp/modules");
+    roots << QStringLiteral("/usr/share/bibleapp/modules");
+
+    QString body;
+    int found = 0;
+    QSet<QString> seenNames;
+
+    for (const QString &root : roots) {
+        QDir dir(root);
+        if (!dir.exists())
+            continue;
+        for (const QString &folder : dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+            Module mod(dir.absoluteFilePath(folder));
+            if (!mod.isValid() || !mod.isBibleText())
+                continue;
+            const QString modName = mod.name();
+            if (seenNames.contains(modName))
+                continue;
+            seenNames.insert(modName);
+
+            int bookId = -1;
+            for (const auto &bi : mod.books()) {
+                if (booksMatch(bi.fullName, bookName) || booksMatch(bi.shortName, bookName)) {
+                    bookId = bi.id;
+                    break;
+                }
+            }
+            if (bookId < 0)
+                continue;
+
+            QString versesHtml;
+            for (int v = verseFrom; v <= verseTo; ++v) {
+                QString t = mod.getVerseText(bookId, chapter, v);
+                if (t.isEmpty())
+                    continue;
+                // убрать грубый HTML для компактности
+                t.replace(QRegularExpression(QStringLiteral("<br\\s*/?>"), QRegularExpression::CaseInsensitiveOption),
+                          QStringLiteral(" "));
+                versesHtml += QStringLiteral(
+                    "<div style='margin:0.25em 0'><sup style='color:#8a5a2b;font-weight:700'>%1</sup> %2</div>")
+                                  .arg(v)
+                                  .arg(t);
+            }
+            if (versesHtml.isEmpty())
+                continue;
+
+            ++found;
+            body += QStringLiteral(
+                "<div style='margin:0 0 1em 0; padding:0.6em 0.75em; "
+                "background:#fff8e8; border:1px solid #e0d0b0; border-radius:6px;'>"
+                "<div style='font-weight:700; color:#5a3a14; margin-bottom:0.35em; font-size:0.95em'>%1</div>"
+                "<div style='color:#1a120a; line-height:1.45'>%2</div></div>")
+                            .arg(modName.toHtmlEscaped(), versesHtml);
+        }
+    }
+
+    QString html = QStringLiteral(
+        "<div style='font-size:1.05em; font-weight:700; color:#2c1810; margin-bottom:0.6em'>%1</div>")
+                       .arg(refLabel.toHtmlEscaped());
+    if (found == 0) {
+        html += QString::fromUtf8(
+            "<p style='color:#666'>Стих не найден ни в одном установленном переводе Библии. "
+            "Добавьте модули через «Моя библиотека».</p>");
+    } else {
+        html += QString::fromUtf8(
+            "<p style='color:#6a5a40; font-size:12px; margin:0 0 0.6em 0'>Переводов: %1</p>")
+                    .arg(found);
+        html += body;
+    }
+    return html;
+}
+
+/** Делает кликабельными ссылки вида «1 Кор 1:30», «Кол 1:15-17». */
+static QString linkifyBibleRefs(const QString &html)
+{
+    // Не трогаем уже размеченные ссылки
+    static const QRegularExpression re(
+        QStringLiteral(
+            "(?<![\\w#/=])"
+            "((?:\\d\\s*[-–]?\\s*)?[А-Яа-яЁёA-Za-z]{2,}\\.?)"
+            "\\s+"
+            "(\\d{1,3})\\s*:\\s*(\\d{1,3})"
+            "(?:\\s*[-–—]\\s*(\\d{1,3}))?"),
+        QRegularExpression::UseUnicodePropertiesOption);
+
+    QString out;
+    int pos = 0;
+    auto it = re.globalMatch(html);
+    while (it.hasNext()) {
+        const auto m = it.next();
+        const int from = int(m.capturedStart());
+        // внутри тега / href?
+        const QString before = html.mid(qMax(0, from - 24), 24);
+        if (before.contains(QLatin1String("href=")) || before.contains(QLatin1String("<a "))) {
+            continue;
+        }
+        out += html.mid(pos, from - pos);
+
+        const QString bookRaw = m.captured(1).trimmed();
+        const int ch = m.captured(2).toInt();
+        const int v1 = m.captured(3).toInt();
+        const int v2 = m.captured(4).isEmpty() ? v1 : m.captured(4).toInt();
+        const QString book = normalizeRuBookAlias(bookRaw);
+        const QString href = QStringLiteral("ref://%1/%2/%3/%4")
+                                 .arg(QString::fromUtf8(QUrl::toPercentEncoding(book)))
+                                 .arg(ch)
+                                 .arg(v1)
+                                 .arg(v2);
+        out += QStringLiteral(
+            "<a href=\"%1\" style=\"color:#6b3a1a; font-weight:600; text-decoration:underline;\" "
+            "title=\"Показать во всех переводах\">%2</a>")
+                   .arg(href.toHtmlEscaped(), m.captured(0).toHtmlEscaped());
+        pos = int(m.capturedEnd());
+    }
+    if (pos == 0)
+        return html;
+    out += html.mid(pos);
+    return out;
+}
+
+
+
+
+/** Отдельное окно справки: сноски / переводы + кнопка «Назад». */
 class WordInfoWindow : public QMainWindow
 {
 public:
@@ -199,180 +464,173 @@ public:
                        | Qt::WindowSystemMenuHint
                        | Qt::WindowMinMaxButtonsHint
                        | Qt::WindowCloseButtonHint);
-        resize(460, 400);
-        setMinimumSize(300, 200);
+        resize(520, 480);
+        setMinimumSize(320, 240);
 
-        m_browser = new QTextBrowser(this);
+        auto *central = new QWidget(this);
+        auto *lay = new QVBoxLayout(central);
+        lay->setContentsMargins(8, 8, 8, 8);
+        lay->setSpacing(6);
+
+        m_backBtn = new QPushButton(QString::fromUtf8("← Назад"), central);
+        m_backBtn->setEnabled(false);
+        m_backBtn->setCursor(Qt::PointingHandCursor);
+        m_backBtn->setFixedHeight(32);
+        m_backBtn->setStyleSheet(QStringLiteral(
+            "QPushButton { background:#efe4d0; color:#3a2410; border:1px solid #c4a882; "
+            "border-radius:6px; padding:4px 16px; font-weight:600; text-align:left; max-width:140px; }"
+            "QPushButton:hover:enabled { background:#e8d5b5; }"
+            "QPushButton:disabled { color:#a09080; background:#f5efe4; border-color:#ddd0b8; }"));
+        // Прямое соединение — без QAction/QToolBar
+        QObject::connect(m_backBtn, &QPushButton::clicked, [this]() { goBack(); });
+        lay->addWidget(m_backBtn, 0, Qt::AlignLeft);
+
+        m_browser = new QTextBrowser(central);
         m_browser->setOpenLinks(false);
         m_browser->setOpenExternalLinks(false);
         m_browser->setReadOnly(true);
-        setCentralWidget(m_browser);
+        lay->addWidget(m_browser, 1);
+        setCentralWidget(central);
+
+        QObject::connect(m_browser, &QTextBrowser::anchorClicked, [this](const QUrl &url) {
+            onPopupAnchorClicked(url);
+        });
 
         applyPaperStyle();
-        m_browser->setHtml(wrapHtml(QString::fromUtf8(
+        m_currentTitle = QString::fromUtf8("Справка");
+        m_currentHtml = QString::fromUtf8(
             "<p class='hint'>Нажмите на греческое слово, номер Стронга или сноску в тексте — "
-            "здесь появится информация.</p>")));
+            "здесь появится информация.</p>");
+        m_browser->setHtml(wrapHtml(m_currentHtml));
     }
 
     static QString documentCss()
     {
         return QStringLiteral(
-            "body {"
-            "  background-color: #f7f0e0;"
-            "  color: #1a120a;"
-            "  font-family: 'Noto Serif', 'DejaVu Serif', serif;"
-            "  font-size: 14px;"
-            "  line-height: 1.55;"
-            "  margin: 0;"
-            "  padding: 12px 16px 16px 16px;"
-            "}"
-            "h1, h2, h3, h4 {"
-            "  color: #2c1810;"
-            "  font-weight: 700;"
-            "  margin: 0.4em 0 0.5em 0;"
-            "  line-height: 1.3;"
-            "}"
-            "h1 { font-size: 1.25em; }"
-            "h2 { font-size: 1.12em; }"
-            "p { margin: 0.45em 0; }"
-            "b, strong { color: #1a120a; font-weight: 700; }"
-            "i, em { color: #3a2a1a; }"
-            "a {"
-            "  color: #6b3a1a;"
-            "  text-decoration: underline;"
-            "  text-underline-offset: 2px;"
-            "}"
-            "a:hover { color: #8a4a20; }"
-            "mark, .highlight {"
-            "  background-color: #ffe28a;"
-            "  color: #1a1000;"
-            "  padding: 0 2px;"
-            "  border-radius: 2px;"
-            "}"
-            "span.wj, .wj {"
-            "  color: #c62828;"
-            "  font-weight: 500;"
-            "}"
-            "a.chnav {"
-            "  display: inline-block;"
-            "  text-decoration: none;"
-            "  color: #5a3a1a;"
-            "  background: #efe4d0;"
-            "  border: 1px solid #d4c4a8;"
-            "  border-radius: 8px;"
-            "  padding: 8px 14px;"
-            "  font-size: 0.95em;"
-            "  font-weight: 600;"
-            "}"
-            "a.chnav:hover {"
-            "  background: #e8d5b5;"
-            "  border-color: #c4a882;"
-            "  color: #3a2410;"
-            "}"
-            "hr {"
-            "  border: none;"
-            "  border-top: 1px solid #d4c4a8;"
-            "  margin: 10px 0;"
-            "}"
-            "ul, ol { margin: 0.4em 0 0.4em 1.2em; padding: 0; }"
-            "li { margin: 0.2em 0; }"
-            "blockquote {"
-            "  margin: 0.6em 0;"
-            "  padding: 8px 12px;"
-            "  background: #efe6d2;"
-            "  border-left: 3px solid #c4a574;"
-            "  color: #2c1810;"
-            "}"
-            "table { border-collapse: collapse; width: 100%; margin: 0.5em 0; }"
-            "td, th {"
-            "  border: 1px solid #d4c4a8;"
-            "  padding: 4px 8px;"
-            "  vertical-align: top;"
-            "}"
-            "th { background: #efe6d2; font-weight: 700; }"
-            ".ref-title {"
-            "  font-size: 1.2em;"
-            "  font-weight: 700;"
-            "  color: #2c1810;"
-            "  margin: 0 0 10px 0;"
-            "  padding-bottom: 6px;"
-            "  border-bottom: 1px solid #d4c4a8;"
-            "}"
-            ".verse-text { line-height: 1.55; color: #1a120a; }"
-            ".hint { color: #5a4a3a; font-size: 0.95em; }"
-            ".strong-num {"
-            "  display: inline-block;"
-            "  background: #e8d4a8;"
-            "  color: #2c1810;"
-            "  font-weight: 700;"
-            "  padding: 1px 6px;"
-            "  border-radius: 3px;"
-            "  font-size: 0.9em;"
-            "}"
+            "body { background-color:#f7f0e0; color:#1a120a; "
+            "font-family:'Noto Serif','DejaVu Serif',serif; font-size:14px; "
+            "line-height:1.55; margin:0; padding:8px 12px 16px 12px; }"
+            "a { color:#6b3a1a; text-decoration:underline; }"
+            "a:hover { color:#8a4a20; }"
+            ".hint { color:#5a4a3a; font-size:0.95em; }"
         );
     }
 
     void applyPaperStyle()
     {
-        const QString css = QStringLiteral(
-            "QMainWindow { background-color: #f7f0e0; }"
-            "QTextBrowser {"
-            "  background-color: #f7f0e0;"
-            "  color: #1a120a;"
-            "  border: none;"
-            "  padding: 0;"
-            "  selection-background-color: #e0d0a0;"
-            "  selection-color: #000000;"
-            "}"
-            "QTextBrowser QScrollBar:vertical {"
-            "  background: #f0e6d0; width: 12px; margin: 0; border-radius: 6px;"
-            "}"
-            "QTextBrowser QScrollBar::handle:vertical {"
-            "  background: #c4b090; min-height: 28px; border-radius: 6px;"
-            "  border: 1px solid #a89070;"
-            "}"
-            "QTextBrowser QScrollBar::handle:vertical:hover { background: #b09a78; }"
-            "QTextBrowser QScrollBar::add-line:vertical,"
-            "QTextBrowser QScrollBar::sub-line:vertical { height: 0; background: none; }"
-            "QTextBrowser QScrollBar::add-page:vertical,"
-            "QTextBrowser QScrollBar::sub-page:vertical { background: #f0e6d0; }"
-            "QTextBrowser QScrollBar:horizontal {"
-            "  background: #f0e6d0; height: 12px; margin: 0; border-radius: 6px;"
-            "}"
-            "QTextBrowser QScrollBar::handle:horizontal {"
-            "  background: #c4b090; min-width: 28px; border-radius: 6px;"
-            "  border: 1px solid #a89070;"
-            "}"
-            "QTextBrowser QScrollBar::add-line:horizontal,"
-            "QTextBrowser QScrollBar::sub-line:horizontal { width: 0; background: none; }"
-        );
-        setStyleSheet(css);
-        if (m_browser)
-            m_browser->setStyleSheet(css);
+        if (m_browser) {
+            m_browser->setStyleSheet(QStringLiteral(
+                "QTextBrowser { background-color:#f7f0e0; color:#1a120a; border:1px solid #e0d0b0; "
+                "border-radius:6px; padding:0; selection-background-color:#e0d0a0; }"
+                "QTextBrowser QScrollBar:vertical { background:#f0e6d0; width:12px; border-radius:6px; }"
+                "QTextBrowser QScrollBar::handle:vertical { background:#c4b090; min-height:28px; border-radius:6px; }"
+                "QTextBrowser QScrollBar::add-line:vertical, QTextBrowser QScrollBar::sub-line:vertical { height:0; }"));
+        }
+        setStyleSheet(QStringLiteral("QMainWindow { background-color:#f7f0e0; }"));
     }
 
     static QString wrapHtml(const QString &html)
     {
         return QStringLiteral(
-            "<!DOCTYPE html><html><head><meta charset='utf-8'>"
-            "<style>%1</style></head><body>%2</body></html>"
-        ).arg(documentCss(), html);
+            "<!DOCTYPE html><html><head><meta charset='utf-8'><style>%1</style></head>"
+            "<body>%2</body></html>").arg(documentCss(), html);
     }
+
+    void onPopupAnchorClicked(const QUrl &url)
+    {
+        const QString scheme = url.scheme().toLower();
+        if (scheme == QLatin1String("ref")
+            || url.toString().startsWith(QLatin1String("ref:"), Qt::CaseInsensitive)) {
+            QString s = url.toString();
+            const int schemePos = s.indexOf(QLatin1String("://"));
+            QString rest = schemePos >= 0 ? s.mid(schemePos + 3) : s;
+            if (rest.startsWith(QLatin1String("ref:"), Qt::CaseInsensitive))
+                rest = rest.mid(4);
+            const QStringList parts = rest.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+            if (parts.size() >= 3) {
+                const QString book = QUrl::fromPercentEncoding(parts[0].toUtf8());
+                const int ch = parts[1].toInt();
+                const int v1 = parts[2].toInt();
+                const int v2 = parts.size() >= 4 ? parts[3].toInt() : v1;
+                if (ch > 0 && v1 > 0) {
+                    const QString title = QString::fromUtf8("Переводы — %1 %2:%3")
+                                             .arg(book).arg(ch).arg(v1);
+                    navigateTo(title, htmlAllTranslations(book, ch, v1, v2 > 0 ? v2 : v1));
+                }
+            }
+            return;
+        }
+        if (m_externalAnchorHandler) {
+            // Клик из окна справки — следующие showWordInfo идут в navigateTo, не сбрасывают «Назад»
+            m_nestedRequest = true;
+            m_externalAnchorHandler(url);
+            m_nestedRequest = false;
+        }
+    }
+
+    void setExternalAnchorHandler(const std::function<void(const QUrl &)> &handler)
+    {
+        m_externalAnchorHandler = handler;
+    }
+
+    bool takeNestedRequest()
+    {
+        const bool v = m_nestedRequest;
+        // не сбрасываем здесь — сбрасывает внешний код после showWordInfo
+        return v;
+    }
+
+    bool isNestedRequest() const { return m_nestedRequest; }
 
     void setHtml(const QString &html)
     {
+        m_history.clear();
+        m_currentTitle = QString::fromUtf8("Справка");
+        m_currentHtml = html;
+        applyPage();
+    }
+
+    void navigateTo(const QString &title, const QString &html)
+    {
+        m_history.append(qMakePair(m_currentTitle, m_currentHtml));
+        m_currentTitle = title;
+        m_currentHtml = html;
+        applyPage();
+    }
+
+    void goBack()
+    {
+        if (m_history.isEmpty())
+            return;
+        const auto prev = m_history.takeLast();
+        m_currentTitle = prev.first;
+        m_currentHtml = prev.second;
+        applyPage();
+    }
+
+private:
+    void applyPage()
+    {
         if (!m_browser)
             return;
+        setWindowTitle(m_currentTitle.isEmpty() ? QString::fromUtf8("Справка") : m_currentTitle);
         applyPaperStyle();
-        m_browser->setHtml(wrapHtml(html));
+        m_browser->setHtml(wrapHtml(m_currentHtml));
+        if (m_backBtn)
+            m_backBtn->setEnabled(!m_history.isEmpty());
         if (!isVisible())
             show();
         raise();
         activateWindow();
     }
 
-private:
+    std::function<void(const QUrl &)> m_externalAnchorHandler;
+    bool m_nestedRequest = false;
     QTextBrowser *m_browser = nullptr;
+    QPushButton *m_backBtn = nullptr;
+    QList<QPair<QString, QString>> m_history;
+    QString m_currentTitle;
+    QString m_currentHtml;
 };
 
 class SmoothWheelFilter : public QObject
@@ -684,59 +942,6 @@ BibleView::BibleView(QWidget *parent)
 
     m_sideTabs->addTab(sideTools, QString::fromUtf8("Закладки"));
 
-    // --- Вкладка: Шрифт ---
-    auto *fontPage = new QWidget(m_sideTabs);
-    auto *fontLay = new QVBoxLayout(fontPage);
-    fontLay->setContentsMargins(8, 8, 8, 8);
-    fontLay->addWidget(new QLabel(QString::fromUtf8(
-        "Шрифт текста модуля.\n"
-        "Для греческого и древнееврейского\n"
-        "рекомендуются встроенные шрифты."), fontPage));
-
-    fontLay->addWidget(new QLabel(QString::fromUtf8("Семейство:"), fontPage));
-    m_fontCombo = new QFontComboBox(fontPage);
-    m_fontCombo->setWritingSystem(QFontDatabase::Any);
-    fontLay->addWidget(m_fontCombo);
-
-    auto *prefLabel = new QLabel(QString::fromUtf8(
-        "Встроенные:\n"
-        "• Noto Serif — греческий, латиница, кириллица\n"
-        "• Gentium Plus — древнегреческий\n"
-        "• Noto Serif Hebrew — древнееврейский"), fontPage);
-    prefLabel->setWordWrap(true);
-    prefLabel->setStyleSheet("color:#555; font-size:11px;");
-    fontLay->addWidget(prefLabel);
-
-    auto *quickRow = new QHBoxLayout;
-    auto *btnNoto = new QPushButton(QString::fromUtf8("Noto Serif"), fontPage);
-    auto *btnGent = new QPushButton(QString::fromUtf8("Gentium"), fontPage);
-    auto *btnHeb = new QPushButton(QString::fromUtf8("Hebrew"), fontPage);
-    quickRow->addWidget(btnNoto);
-    quickRow->addWidget(btnGent);
-    quickRow->addWidget(btnHeb);
-    fontLay->addLayout(quickRow);
-    connect(btnNoto, &QPushButton::clicked, this, [this]() { setFontFamily(QStringLiteral("Noto Serif")); });
-    connect(btnGent, &QPushButton::clicked, this, [this]() { setFontFamily(QStringLiteral("Gentium Plus")); });
-    connect(btnHeb, &QPushButton::clicked, this, [this]() { setFontFamily(QStringLiteral("Noto Serif Hebrew")); });
-
-    fontLay->addWidget(new QLabel(QString::fromUtf8("Размер:"), fontPage));
-    auto *sizeRow = new QHBoxLayout;
-    auto *fontMinus2 = new QPushButton(QStringLiteral("A−"), fontPage);
-    auto *fontPlus2 = new QPushButton(QStringLiteral("A+"), fontPage);
-    m_fontLabel = m_fontLabel; // already created in nav — keep nav one
-    auto *sizeLbl = new QLabel(QString::number(m_fontSize), fontPage);
-    sizeLbl->setObjectName(QStringLiteral("fontTabSizeLabel"));
-    sizeRow->addWidget(fontMinus2);
-    sizeRow->addWidget(sizeLbl, 1, Qt::AlignCenter);
-    sizeRow->addWidget(fontPlus2);
-    fontLay->addLayout(sizeRow);
-    connect(fontMinus2, &QPushButton::clicked, this, &BibleView::onFontSmaller);
-    connect(fontPlus2, &QPushButton::clicked, this, &BibleView::onFontBigger);
-
-    fontLay->addStretch(1);
-
-    m_sideTabs->addTab(fontPage, QString::fromUtf8("Шрифт"));
-
     // --- Вкладка: История ---
     auto *histPage = new QWidget(m_sideTabs);
     auto *histLay = new QVBoxLayout(histPage);
@@ -762,11 +967,7 @@ BibleView::BibleView(QWidget *parent)
 
 
     sideOuter->addWidget(m_sideTabs);
-    connect(m_fontCombo, &QFontComboBox::currentFontChanged, this, [this](const QFont &f) {
-        if (m_blockSettingsSave)
-            return;
-        setFontFamily(f.family());
-    });
+    m_fontCombo = nullptr;
 
     m_contentSplitter->addWidget(side);
     m_contentSplitter->setChildrenCollapsible(false);
@@ -2062,8 +2263,145 @@ void BibleView::showParallelsForVerse(int book, int chapter, int verse)
     }
 }
 
+
+
+void BibleView::showVerseMenu(int book, int chapter, int verse)
+{
+    if (!m_module || book <= 0 || chapter <= 0 || verse <= 0)
+        return;
+
+    const QString bookName = m_module->bookNameById(book);
+    QString plain = m_module->getVerseText(book, chapter, verse);
+    plain.replace(QRegularExpression(QStringLiteral("<[^>]+>")), QStringLiteral(" "));
+    plain = plain.simplified();
+    const QPoint globalPos = QCursor::pos();
+
+    // Меню после отпускания клика по ссылке — иначе QTextBrowser сразу закрывает popup
+    QTimer::singleShot(0, this, [this, book, chapter, verse, bookName, plain, globalPos]() {
+        QMenu menu(this);
+        QAction *actCompare = menu.addAction(QString::fromUtf8("Сравнить переводы"));
+        QAction *actCopy = menu.addAction(QString::fromUtf8("Копировать стих"));
+        QAction *actComment = menu.addAction(QString::fromUtf8("Посмотреть комментарий по стиху"));
+
+        QAction *chosen = menu.exec(globalPos);
+        if (!chosen)
+            return;
+
+        if (chosen == actCompare) {
+            showWordInfo(htmlAllTranslations(bookName, chapter, verse, verse));
+            return;
+        }
+        if (chosen == actCopy) {
+            const QString ref = QStringLiteral("%1 %2:%3").arg(bookName).arg(chapter).arg(verse);
+            const QString clip = plain.isEmpty() ? ref : (ref + QLatin1Char('\n') + plain);
+            if (QClipboard *cb = QGuiApplication::clipboard())
+                cb->setText(clip);
+            return;
+        }
+        if (chosen == actComment) {
+            QStringList roots;
+            roots << QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/modules");
+            roots << QDir::homePath() + QStringLiteral("/.config/bibleapp/modules");
+            roots << QDir::homePath() + QStringLiteral("/.local/share/bibleapp/modules");
+            roots << QCoreApplication::applicationDirPath() + QStringLiteral("/../share/bibleapp/modules");
+            roots << QStringLiteral("/usr/share/bibleapp/modules");
+
+            QString body;
+            int found = 0;
+            QSet<QString> seen;
+            for (const QString &root : roots) {
+                QDir dir(root);
+                if (!dir.exists())
+                    continue;
+                for (const QString &folder : dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+                    Module mod(dir.absoluteFilePath(folder));
+                    if (!mod.isValid() || !mod.isCommentary())
+                        continue;
+                    const QString modName = mod.name();
+                    if (seen.contains(modName))
+                        continue;
+                    seen.insert(modName);
+                    int bookId = -1;
+                    for (const auto &bi : mod.books()) {
+                        if (booksMatch(bi.fullName, bookName) || booksMatch(bi.shortName, bookName)) {
+                            bookId = bi.id;
+                            break;
+                        }
+                    }
+                    if (bookId < 0)
+                        continue;
+                    QString txt = mod.getVerseText(bookId, chapter, verse);
+                    if (txt.trimmed().isEmpty())
+                        continue;
+                    ++found;
+                    body += QStringLiteral(
+                        "<div style='margin:0 0 1em 0; padding:0.6em 0.75em; "
+                        "background:#fff8e8; border:1px solid #e0d0b0; border-radius:6px;'>"
+                        "<div style='font-weight:700; color:#5a3a14; margin-bottom:0.35em;'>%1</div>"
+                        "<div style='color:#1a120a; line-height:1.45'>%2</div></div>")
+                                    .arg(modName.toHtmlEscaped(), txt);
+                }
+            }
+            QString html = QStringLiteral(
+                "<div style='font-weight:700; font-size:1.05em; margin-bottom:0.5em'>%1 %2:%3 — комментарии</div>")
+                               .arg(bookName.toHtmlEscaped()).arg(chapter).arg(verse);
+            if (found == 0) {
+                html += QString::fromUtf8(
+                    "<p style='color:#666'>Комментарии к этому стиху не найдены. "
+                    "Установите модули комментариев через «Моя библиотека».</p>");
+            } else {
+                html += QString::fromUtf8("<p style='color:#6a5a40;font-size:12px'>Найдено: %1</p>").arg(found);
+                html += body;
+            }
+            showWordInfo(html);
+        }
+    });
+}
+
 void BibleView::onAnchorClicked(const QUrl &url)
 {
+    // Меню стиха (лупа): verseact:book:chapter:verse  или  vm://...
+    {
+        const QString s = url.toString();
+        QString payload;
+        if (url.scheme().toLower() == QLatin1String("verseact")) {
+            payload = s.mid(QStringLiteral("verseact:").size());
+            if (payload.startsWith(QLatin1String("//")))
+                payload = payload.mid(2);
+        } else if (s.startsWith(QLatin1String("verseact:"), Qt::CaseInsensitive)) {
+            payload = s.mid(9);
+        }
+        if (!payload.isEmpty()) {
+            payload.replace(QLatin1Char('/'), QLatin1Char(':'));
+            const QStringList parts = payload.split(QLatin1Char(':'), Qt::SkipEmptyParts);
+            if (parts.size() >= 3) {
+                const int book = parts.at(0).toInt();
+                const int chapter = parts.at(1).toInt();
+                const int verse = parts.at(2).toInt();
+                if (book > 0 && chapter > 0 && verse > 0)
+                    showVerseMenu(book, chapter, verse);
+            }
+            return;
+        }
+        if (url.scheme().toLower() == QLatin1String("vm")) {
+            QStringList parts;
+            if (!url.host().isEmpty())
+                parts << url.host();
+            QString path = url.path();
+            if (path.startsWith(QLatin1Char('/')))
+                path = path.mid(1);
+            parts += path.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+            if (parts.size() >= 3) {
+                const int book = parts.at(0).toInt();
+                const int chapter = parts.at(1).toInt();
+                const int verse = parts.at(2).toInt();
+                if (book > 0 && chapter > 0 && verse > 0)
+                    showVerseMenu(book, chapter, verse);
+            }
+            return;
+        }
+    }
+
     // Сноски: note://1  note://t
     {
         const QString scheme0 = url.scheme().toLower();
@@ -2120,9 +2458,31 @@ void BibleView::onAnchorClicked(const QUrl &url)
                          QLatin1String("style='color:#333;font-weight:600'"));
             html.replace(QLatin1String("class=\"casrc\""),
                          QLatin1String("style='color:#333;font-weight:600'"));
+            html = linkifyBibleRefs(html);
             showWordInfo(html);
             return;
         }
+    }
+
+    // Ссылки на стихи из сносок: ref://Книга/глава/стихОт/стихДо
+    if (url.scheme().toLower() == QLatin1String("ref")) {
+        QString path = url.path();
+        if (path.startsWith(QLatin1Char('/')))
+            path = path.mid(1);
+        // host может быть именем книги (ref://Кол/1/15/17)
+        QStringList parts;
+        if (!url.host().isEmpty())
+            parts << url.host();
+        parts += path.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+        if (parts.size() >= 3) {
+            QString book = QUrl::fromPercentEncoding(parts[0].toUtf8());
+            const int ch = parts[1].toInt();
+            const int v1 = parts[2].toInt();
+            const int v2 = parts.size() >= 4 ? parts[3].toInt() : v1;
+            if (ch > 0 && v1 > 0)
+                showWordInfo(htmlAllTranslations(book, ch, v1, v2 > 0 ? v2 : v1));
+        }
+        return;
     }
 
     // Ссылки симфонии/MyBible: mbible:book/chapter/verse  или  B:book chapter:verse
@@ -2191,51 +2551,7 @@ void BibleView::onAnchorClicked(const QUrl &url)
             const QString ref = QStringLiteral("%1 %2:%3").arg(bookName).arg(chapter).arg(verse);
 
             // Пытаемся взять текст стиха из установленного синодального/библейского модуля
-            QString verseHtml;
-            const QStringList roots = {
-                QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/modules"),
-                QCoreApplication::applicationDirPath() + QStringLiteral("/../share/bibleapp/modules"),
-                QStringLiteral("/usr/share/bibleapp/modules")
-            };
-            for (const QString &root : roots) {
-                QDir dir(root);
-                if (!dir.exists())
-                    continue;
-                for (const QString &folder : dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
-                    Module mod(dir.absoluteFilePath(folder));
-                    if (!mod.isValid() || !mod.isBibleText())
-                        continue;
-                    // сначала пробуем id = номер MyBible, затем порядковый поиск по имени
-                    QString t = mod.getVerseText(book, chapter, verse);
-                    if (t.isEmpty()) {
-                        // поиск книги по имени
-                        for (const auto &bi : mod.books()) {
-                            if (bi.fullName.contains(bookName, Qt::CaseInsensitive)
-                                || bookName.contains(bi.fullName, Qt::CaseInsensitive)) {
-                                t = mod.getVerseText(bi.id, chapter, verse);
-                                break;
-                            }
-                        }
-                    }
-                    if (!t.isEmpty()) {
-                        verseHtml = t;
-                        break;
-                    }
-                }
-                if (!verseHtml.isEmpty())
-                    break;
-            }
-
-            QString html = QStringLiteral("<div class='ref-title'>%1</div>")
-                .arg(ref.toHtmlEscaped());
-            if (!verseHtml.isEmpty()) {
-                html += QStringLiteral("<div class='verse-text'>%1</div>").arg(verseHtml);
-            } else {
-                html += QString::fromUtf8(
-                    "<p class='hint'>Текст стиха не найден в установленных библейских модулях.<br/>"
-                    "Откройте синодальный перевод в другом окне или установите модуль Библии.</p>");
-            }
-            showWordInfo(html);
+            showWordInfo(htmlAllTranslations(bookName, chapter, verse, verse));
         }
         return;
     }
@@ -2346,11 +2662,28 @@ void BibleView::onAnchorClicked(const QUrl &url)
 void BibleView::showWordInfo(const QString &html)
 {
     if (!m_wordWindow) {
-        // Родитель — главное окно приложения, чтобы не привязываться к панели
         QWidget *top = window();
         m_wordWindow = new WordInfoWindow(top);
+        m_wordWindow->setExternalAnchorHandler([this](const QUrl &url) {
+            onAnchorClicked(url);
+        });
     }
-    m_wordWindow->setHtml(html);
+    // Из окна справки (клик по ссылке/греческому) — navigateTo, история «Назад» сохраняется
+    const bool nested = m_wordWindow->isNestedRequest();
+    const bool isTranslations = html.contains(QString::fromUtf8("Переводов:"));
+    if (nested || (isTranslations && m_wordWindow->isVisible())) {
+        QString title = QString::fromUtf8("Справка");
+        if (isTranslations)
+            title = QString::fromUtf8("Переводы");
+        else if (html.contains(QLatin1String("G")) || html.contains(QString::fromUtf8("Стронг")))
+            title = QString::fromUtf8("Стронг / слово");
+        m_wordWindow->navigateTo(title, html);
+    } else {
+        m_wordWindow->setHtml(html);
+    }
+    m_wordWindow->show();
+    m_wordWindow->raise();
+    m_wordWindow->activateWindow();
 }
 
 void BibleView::addHistoryEntry(int book, int chapter, int verse)

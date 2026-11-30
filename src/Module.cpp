@@ -1344,7 +1344,10 @@ QString Module::getChapterText(int book, int chapter, const QString &highlightQu
                     "<a name='v%1'></a>"
                     "<a href='v://%2/%3/%1' style='color:#8a5a2b; text-decoration:none;' "
                     "title='Параллельные места'>"
-                    "<sup style='font-weight:700; font-size:0.75em;'>%1</sup></a>&nbsp;")
+                    "<sup style='font-weight:700; font-size:0.75em;'>%1</sup></a>"
+                    "<a href='verseact:%2:%3:%1' style='color:#9a7a50;text-decoration:none;"
+                    "font-size:0.7em;margin-left:2px;vertical-align:super;' "
+                    "title='Действия со стихом'>🔍</a>&nbsp;")
                     .arg(v).arg(book).arg(chapter);
                 result += QString(
                     "<div style='margin:6px 0 8px 0; padding-bottom:6px; "
@@ -1365,14 +1368,24 @@ QString Module::getChapterText(int book, int chapter, const QString &highlightQu
         static const QRegularExpression reHasOwnNum(
             QStringLiteral(R"(^\s*(?:<[^>]+>\s*)*\d{1,3}[a-zA-Zа-яА-ЯёЁ]?(?:\s*[-–—]\s*\d{1,3}[a-zA-Zа-яА-ЯёЁ]?)?)"));
         const bool textHasNum = reHasOwnNum.match(text).hasMatch();
-        if (isCommentary || textHasNum) {
+        if (isCommentary) {
             numberHtml = QStringLiteral("<a name='v%1'></a>").arg(v);
+        } else if (textHasNum) {
+            numberHtml = QString(
+                "<a name='v%1'></a>"
+                "<a href='verseact:%2:%3:%1' style='color:#9a7a50;text-decoration:none;"
+                "font-size:0.7em;margin-left:2px;vertical-align:super;' "
+                "title='Действия со стихом'>🔍</a>&nbsp;")
+                .arg(v).arg(book).arg(chapter);
         } else {
             numberHtml = QString(
                 "<a name='v%1'></a>"
                 "<a href='v://%2/%3/%1' style='color:#8a5a2b; text-decoration:none;' "
                 "title='Параллельные места'>"
-                "<sup style='font-weight:700; font-size:0.75em;'>%1</sup></a>&nbsp;")
+                "<sup style='font-weight:700; font-size:0.75em;'>%1</sup></a>"
+                "<a href='verseact:%2:%3:%1' style='color:#9a7a50;text-decoration:none;"
+                "font-size:0.7em;margin-left:2px;vertical-align:super;' "
+                "title='Действия со стихом'>🔍</a>&nbsp;")
                 .arg(v).arg(book).arg(chapter);
         }
 

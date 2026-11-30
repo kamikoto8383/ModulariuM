@@ -23,6 +23,59 @@
 #include <QProgressBar>
 #include <QDialogButtonBox>
 #include <QTextEdit>
+#include <QWheelEvent>
+#include <QPropertyAnimation>
+#include <QEasingCurve>
+#include <QAbstractAnimation>
+#include <QEvent>
+
+
+
+// Плавная прокрутка колёсиком (как в окнах чтения)
+class SmoothListScrollFilter : public QObject
+{
+public:
+    explicit SmoothListScrollFilter(QScrollBar *bar, QObject *parent = nullptr)
+        : QObject(parent)
+        , m_bar(bar)
+    {
+        m_anim = new QPropertyAnimation(bar, "value", this);
+        m_anim->setDuration(180);
+        m_anim->setEasingCurve(QEasingCurve::OutCubic);
+    }
+
+    bool eventFilter(QObject *obj, QEvent *event) override
+    {
+        if (!m_bar || event->type() != QEvent::Wheel)
+            return QObject::eventFilter(obj, event);
+
+        auto *we = static_cast<QWheelEvent *>(event);
+        const int ad = we->angleDelta().y();
+        if (ad == 0)
+            return QObject::eventFilter(obj, event);
+
+        // Фиксированный мягкий шаг: 2 строки списка за щелчок
+        const int line = m_bar->singleStep() > 0 ? m_bar->singleStep() : 24;
+        const int step = line * 2;
+        // Берём текущее значение полосы (не «цель анимации») — без накопления рывков
+        int target = m_bar->value() - static_cast<int>((ad / 120.0) * step);
+        target = qBound(m_bar->minimum(), target, m_bar->maximum());
+
+        if (m_anim->state() == QAbstractAnimation::Running)
+            m_anim->stop();
+
+        m_anim->setDuration(180);
+        m_anim->setStartValue(m_bar->value());
+        m_anim->setEndValue(target);
+        m_anim->start();
+        return true;
+    }
+
+private:
+    QScrollBar *m_bar = nullptr;
+    QPropertyAnimation *m_anim = nullptr;
+};
+
 
 ModuleManagerDialog::ModuleManagerDialog(ModuleManager *manager, QWidget *parent,
                                          const QString &currentModuleName,
@@ -304,6 +357,13 @@ ModuleManagerDialog::ModuleManagerDialog(ModuleManager *manager, QWidget *parent
     ));
 
     layout->addWidget(m_list, 1);
+
+    // Плавный скролл списка модулей
+    if (QScrollBar *vbar = m_list->verticalScrollBar()) {
+        auto *smooth = new SmoothListScrollFilter(vbar, m_list);
+        m_list->viewport()->installEventFilter(smooth);
+    }
+
 
     m_infoLabel = new QLabel(this);
     m_infoLabel->setWordWrap(true);

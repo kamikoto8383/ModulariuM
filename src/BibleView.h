@@ -82,6 +82,7 @@ private slots:
     void onHistoryClicked();
     void onClearHistory();
     void onAnchorClicked(const QUrl &url);
+    void showVerseMenu(int book, int chapter, int verse);
 
 private:
     void loadChapter();
