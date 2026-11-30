@@ -476,58 +476,150 @@ static QString htmlAllTranslations(const QString &bookName, int chapter, int ver
 }
 
 
-/** Делает кликабельными ссылки вида «1 Кор 1:30», «Кол 1:15-17». */
+/** Делает кликабельными полные ссылки: «2 Цар 22:16», «Иов 37:10», «Исх 3:2-6; 13:21-22». */
 static QString linkifyBibleRefs(const QString &html)
 {
-    // Не трогаем уже размеченные ссылки
-    static const QRegularExpression re(
+    QString work = html;
+
+    // Убрать уже стоящие ссылки только на «гл:ст» — чтобы собрать полную «книга гл:ст»
+    {
+        static const QRegularExpression reUnwrap(
+            QStringLiteral(
+                R"(<a\b[^>]*>\s*(\d{1,3}\s*:\s*\d{1,3}(?:\s*[-–—]\s*\d{1,3})?)\s*</a>)"),
+            QRegularExpression::CaseInsensitiveOption);
+        work.replace(reUnwrap, QStringLiteral("\\1"));
+    }
+
+    // Полная ссылка: [N] Книга гл:ст[-ст]
+    // «2 Цар 22:16», «Лк 21:25», «Мат 3:11», «1 Кор 1:30»
+    static const QRegularExpression reFull(
         QStringLiteral(
             "(?<![\\w#/=])"
-            "((?:\\d\\s*[-–]?\\s*)?[А-Яа-яЁёA-Za-z]{2,}\\.?)"
+            "("
+              "(?:\\d{1,2}\\s*)?"                          // 1 / 2 / 3 перед книгой
+              "(?:[А-Яа-яЁёA-Za-z]{2,}\\.?)"             // Цар. / Иов / Лк
+              "(?:\\s+[А-Яа-яЁёA-Za-z]{2,}\\.?)?"        // опционально второе слово
+            ")"
             "\\s+"
             "(\\d{1,3})\\s*:\\s*(\\d{1,3})"
             "(?:\\s*[-–—]\\s*(\\d{1,3}))?"),
         QRegularExpression::UseUnicodePropertiesOption);
 
-    QString out;
-    int pos = 0;
-    auto it = re.globalMatch(html);
-    while (it.hasNext()) {
-        const auto m = it.next();
-        const int from = int(m.capturedStart());
-        // внутри тега / href?
-        const QString before = html.mid(qMax(0, from - 24), 24);
-        if (before.contains(QLatin1String("href=")) || before.contains(QLatin1String("<a "))) {
-            continue;
-        }
-        out += html.mid(pos, from - pos);
+    // Продолжение без книги: «; 13:21-22» после уже известной книги
+    static const QRegularExpression reCont(
+        QStringLiteral(
+            "([;,]\\s*)(\\d{1,3})\\s*:\\s*(\\d{1,3})(?:\\s*[-–—]\\s*(\\d{1,3}))?"),
+        QRegularExpression::UseUnicodePropertiesOption);
 
-        const QString bookRaw = m.captured(1).trimmed();
-        const int ch = m.captured(2).toInt();
-        const int v1 = m.captured(3).toInt();
-        const int v2 = m.captured(4).isEmpty() ? v1 : m.captured(4).toInt();
-        const QString book = normalizeRuBookAlias(bookRaw);
+    auto makeLink = [](const QString &book, int ch, int v1, int v2, const QString &visible) -> QString {
         const QString href = QStringLiteral("ref://%1/%2/%3/%4")
                                  .arg(QString::fromUtf8(QUrl::toPercentEncoding(book)))
                                  .arg(ch)
                                  .arg(v1)
-                                 .arg(v2);
-        out += QStringLiteral(
-            "<a href=\"%1\" style=\"color:#6b3a1a; font-weight:600; text-decoration:underline;\" "
-            "title=\"Показать во всех переводах\">%2</a>")
-                   .arg(href.toHtmlEscaped(), m.captured(0).toHtmlEscaped());
-        pos = int(m.capturedEnd());
+                                 .arg(v2 > 0 ? v2 : v1);
+        return QStringLiteral(
+                   "<a href=\"%1\" style=\"color:#6b3a1a; font-weight:600; text-decoration:underline;\" "
+                   "title=\"Открыть в синодальном переводе\">%2</a>")
+            .arg(href.toHtmlEscaped(), visible.toHtmlEscaped());
+    };
+
+    struct Hit {
+        int from = 0;
+        int to = 0;
+        QString book;
+        int ch = 0, v1 = 0, v2 = 0;
+        QString vis;
+    };
+    QList<Hit> hits;
+
+    auto it = reFull.globalMatch(work);
+    while (it.hasNext()) {
+        const auto m = it.next();
+        const int from = int(m.capturedStart());
+        const QString before = work.mid(qMax(0, from - 20), 20);
+        if (before.contains(QLatin1String("href=")) || before.contains(QLatin1String("<a ")))
+            continue;
+        // отсечь ложные «от G1096» и т.п.
+        const QString bookRaw = m.captured(1).trimmed();
+        if (bookRaw.size() <= 1)
+            continue;
+        if (bookRaw.at(0) == QLatin1Char('G') || bookRaw.at(0) == QLatin1Char('H'))
+            continue;
+        const QString low = bookRaw.toLower();
+        if (low == QLatin1String("от") || low == QLatin1String("см") || low == QLatin1String("ср")
+            || low == QLatin1String("рг") || low == QLatin1String("part") || low == QLatin1String("gen")
+            || low == QLatin1String("aor") || low == QLatin1String("ind") || low == QLatin1String("med")
+            || low == QLatin1String("act") || low == QLatin1String("pass") || low == QLatin1String("dep"))
+            continue;
+
+        Hit h;
+        h.from = from;
+        h.to = int(m.capturedEnd());
+        h.book = normalizeRuBookAlias(bookRaw);
+        h.ch = m.captured(2).toInt();
+        h.v1 = m.captured(3).toInt();
+        h.v2 = m.captured(4).isEmpty() ? h.v1 : m.captured(4).toInt();
+        h.vis = m.captured(0); // вся «2 Цар 22:16»
+        if (h.ch > 0 && h.v1 > 0)
+            hits.append(h);
     }
-    if (pos == 0)
-        return html;
-    out += html.mid(pos);
-    return out;
+
+    auto itc = reCont.globalMatch(work);
+    while (itc.hasNext()) {
+        const auto m = itc.next();
+        const int from = int(m.capturedStart());
+        bool overlap = false;
+        for (const Hit &h : hits) {
+            if (from < h.to && int(m.capturedEnd()) > h.from) {
+                overlap = true;
+                break;
+            }
+        }
+        if (overlap)
+            continue;
+        QString book;
+        int best = -1;
+        for (const Hit &h : hits) {
+            if (h.to <= from && h.to > best) {
+                best = h.to;
+                book = h.book;
+            }
+        }
+        if (book.isEmpty())
+            continue;
+        Hit h;
+        h.from = from + m.captured(1).size();
+        h.to = int(m.capturedEnd());
+        h.book = book;
+        h.ch = m.captured(2).toInt();
+        h.v1 = m.captured(3).toInt();
+        h.v2 = m.captured(4).isEmpty() ? h.v1 : m.captured(4).toInt();
+        h.vis = work.mid(h.from, h.to - h.from);
+        if (h.ch > 0 && h.v1 > 0)
+            hits.append(h);
+    }
+
+    std::sort(hits.begin(), hits.end(), [](const Hit &a, const Hit &b) { return a.from < b.from; });
+    QList<Hit> clean;
+    int lastEnd = -1;
+    for (const Hit &h : hits) {
+        if (h.from < lastEnd)
+            continue;
+        clean.append(h);
+        lastEnd = h.to;
+    }
+
+    QString result;
+    int cursor = 0;
+    for (const Hit &h : clean) {
+        result += work.mid(cursor, h.from - cursor);
+        result += makeLink(h.book, h.ch, h.v1, h.v2, h.vis);
+        cursor = h.to;
+    }
+    result += work.mid(cursor);
+    return result;
 }
 
-
-
-
-/** Отдельное окно справки: сноски / переводы + кнопка «Назад». */
 class WordInfoWindow : public QMainWindow
 {
 public:
@@ -618,23 +710,9 @@ public:
         const QString scheme = url.scheme().toLower();
         if (scheme == QLatin1String("ref")
             || url.toString().startsWith(QLatin1String("ref:"), Qt::CaseInsensitive)) {
-            QString s = url.toString();
-            const int schemePos = s.indexOf(QLatin1String("://"));
-            QString rest = schemePos >= 0 ? s.mid(schemePos + 3) : s;
-            if (rest.startsWith(QLatin1String("ref:"), Qt::CaseInsensitive))
-                rest = rest.mid(4);
-            const QStringList parts = rest.split(QLatin1Char('/'), Qt::SkipEmptyParts);
-            if (parts.size() >= 3) {
-                const QString book = QUrl::fromPercentEncoding(parts[0].toUtf8());
-                const int ch = parts[1].toInt();
-                const int v1 = parts[2].toInt();
-                const int v2 = parts.size() >= 4 ? parts[3].toInt() : v1;
-                if (ch > 0 && v1 > 0) {
-                    const QString title = QString::fromUtf8("Переводы — %1 %2:%3")
-                                             .arg(book).arg(ch).arg(v1);
-                    navigateTo(title, htmlAllTranslations(book, ch, v1, v2 > 0 ? v2 : v1));
-                }
-            }
+            // Ссылки на стихи → в основное окно (синодальный), через внешний обработчик
+            if (m_externalAnchorHandler)
+                m_externalAnchorHandler(url);
             return;
         }
         if (m_externalAnchorHandler) {
@@ -2421,8 +2499,32 @@ void BibleView::showVerseMenu(int book, int chapter, int verse)
                     continue;
                 for (const QString &folder : dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
                     Module mod(dir.absoluteFilePath(folder));
-                    if (!mod.isValid() || !mod.isCommentary())
+                    if (!mod.isValid())
                         continue;
+                    // Комментарии и толкования (type и имя модуля)
+                    {
+                        const QString tl = mod.type().toLower();
+                        const QString nl = mod.name().toLower();
+                        const bool ok =
+                            mod.isCommentary()
+                            || tl.contains(QLatin1String("comment"))
+                            || tl.contains(QString::fromUtf8("коммент"))
+                            || tl.contains(QString::fromUtf8("толкован"))
+                            || tl.contains(QLatin1String("exposit"))
+                            || nl.contains(QString::fromUtf8("коммент"))
+                            || nl.contains(QString::fromUtf8("толкован"))
+                            || nl.contains(QLatin1String("exposit"));
+                        if (!ok)
+                            continue;
+                        // не библейский текст «под видом» толкования
+                        if (mod.isBibleText() && !mod.isCommentary()
+                            && !tl.contains(QString::fromUtf8("толкован"))
+                            && !tl.contains(QLatin1String("exposit"))
+                            && !nl.contains(QString::fromUtf8("толкован"))
+                            && !nl.contains(QLatin1String("exposit"))
+                            && !nl.contains(QString::fromUtf8("коммент")))
+                            continue;
+                    }
                     const QString modName = mod.name();
                     if (seen.contains(modName))
                         continue;
@@ -2439,6 +2541,7 @@ void BibleView::showVerseMenu(int book, int chapter, int verse)
                     QString txt = mod.getVerseText(bookId, chapter, verse);
                     if (txt.trimmed().isEmpty())
                         continue;
+                    txt = linkifyBibleRefs(txt);
                     ++found;
                     body += QStringLiteral(
                         "<div style='margin:0 0 1em 0; padding:0.6em 0.75em; "
@@ -2449,12 +2552,12 @@ void BibleView::showVerseMenu(int book, int chapter, int verse)
                 }
             }
             QString html = QStringLiteral(
-                "<div style='font-weight:700; font-size:1.05em; margin-bottom:0.5em'>%1 %2:%3 — комментарии</div>")
+                "<div style='font-weight:700; font-size:1.05em; margin-bottom:0.5em'>%1 %2:%3 — комментарии и толкования</div>")
                                .arg(bookName.toHtmlEscaped()).arg(chapter).arg(verse);
             if (found == 0) {
                 html += QString::fromUtf8(
-                    "<p style='color:#666'>Комментарии к этому стиху не найдены. "
-                    "Установите модули комментариев через «Моя библиотека».</p>");
+                    "<p style='color:#666'>Комментарии и толкования к этому стиху не найдены. "
+                    "Установите модули через «Моя библиотека» (категории «Комментарии» и «Толкования»).</p>");
             } else {
                 html += QString::fromUtf8("<p style='color:#6a5a40;font-size:12px'>Найдено: %1</p>").arg(found);
                 html += body;
@@ -2506,6 +2609,25 @@ void BibleView::onAnchorClicked(const QUrl &url)
             }
             return;
         }
+    }
+
+    // Ссылки на стихи → открыть в синодальном переводе главного окна
+    if (url.scheme().toLower() == QLatin1String("ref")
+        || url.toString().startsWith(QLatin1String("ref:"), Qt::CaseInsensitive)) {
+        QString s = url.toString();
+        const int schemePos = s.indexOf(QLatin1String("://"));
+        QString rest = schemePos >= 0 ? s.mid(schemePos + 3) : s;
+        if (rest.startsWith(QLatin1String("ref:"), Qt::CaseInsensitive))
+            rest = rest.mid(4);
+        const QStringList parts = rest.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+        if (parts.size() >= 3) {
+            const QString book = QUrl::fromPercentEncoding(parts.at(0).toUtf8());
+            const int ch = parts.at(1).toInt();
+            const int v1 = parts.at(2).toInt();
+            if (ch > 0 && v1 > 0)
+                emit requestOpenReference(book, ch, v1);
+        }
+        return;
     }
 
     // Сноски: note://1  note://t

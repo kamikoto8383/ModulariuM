@@ -130,6 +130,58 @@ void MainWindow::wireView(BibleView *view)
     connect(view, &BibleView::requestLoadModule, this, [this, view]() {
         openModuleManagerFor(view, false); // «Моя библиотека» — выбор книги
     });
+    connect(view, &BibleView::requestOpenReference, this, [this, view](const QString &bookName, int chapter, int verse) {
+        // Предпочитаем синодальный перевод
+        Module *syn = nullptr;
+        Module *anyBible = nullptr;
+        for (Module *m : m_moduleManager.modules()) {
+            if (!m || !m->isValid() || !m->isBibleText())
+                continue;
+            if (!anyBible)
+                anyBible = m;
+            const QString n = m->name().toLower();
+            if (n.contains(QString::fromUtf8("синодальн")) || n.contains(QLatin1String("synodal"))) {
+                // без стронга предпочтительнее
+                if (!n.contains(QLatin1String("strong")) && !n.contains(QString::fromUtf8("стронг"))) {
+                    syn = m;
+                    break;
+                }
+                if (!syn)
+                    syn = m;
+            }
+        }
+        Module *target = syn ? syn : anyBible;
+        if (!target || !view)
+            return;
+        if (view->module() != target)
+            view->setModule(target);
+        int bookId = -1;
+        for (const auto &bi : target->books()) {
+            const QString a = bi.fullName.toLower().simplified();
+            const QString b = bookName.toLower().simplified();
+            if (a == b || bi.shortName.toLower().simplified() == b
+                || a.contains(b) || b.contains(a)) {
+                // более строго через совпадение канонических имён
+                bookId = bi.id;
+                break;
+            }
+        }
+        // Перебор через findBookIdMatching с временным источником
+        if (bookId < 0) {
+            for (const auto &bi : target->books()) {
+                if (bi.fullName.contains(bookName, Qt::CaseInsensitive)
+                    || bookName.contains(bi.fullName, Qt::CaseInsensitive)
+                    || bi.shortName.contains(bookName, Qt::CaseInsensitive)) {
+                    bookId = bi.id;
+                    break;
+                }
+            }
+        }
+        if (bookId > 0)
+            view->goTo(bookId, chapter, verse > 0 ? verse : 1);
+        view->raise();
+        view->setFocus();
+    });
     connect(view, &BibleView::verseChanged, this, [this, view](int book, int chapter, int verse) {
         syncOtherView(view, book, chapter, verse);
     });

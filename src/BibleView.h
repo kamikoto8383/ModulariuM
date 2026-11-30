@@ -45,6 +45,8 @@ public:
 
 signals:
     void requestLoadModule();
+    /** Открыть ссылку (книга/глава/стих) в синодальном переводе активного окна */
+    void requestOpenReference(const QString &bookName, int chapter, int verse);
     void verseChanged(int book, int chapter, int verse);
     void scrollRatioChanged(double ratio);
 

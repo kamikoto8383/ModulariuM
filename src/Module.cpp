@@ -326,13 +326,18 @@ bool Module::isCommentary() const
     if (!m_valid)
         return false;
     const QString t = m_type.toLower().trimmed();
+    const QString n = m_name.toLower();
     return t.contains(QLatin1String("comment"))
         || t.contains(QString::fromUtf8("коммент"))
         || t.contains(QLatin1String("notes"))
         || t.contains(QString::fromUtf8("толкован"))
+        || t.contains(QLatin1String("exposit"))
         || t.contains(QLatin1String("footnote"))
         || t.contains(QString::fromUtf8("сноск"))
-        || t.contains(QLatin1String("apparatus"));
+        || t.contains(QLatin1String("apparatus"))
+        || n.contains(QString::fromUtf8("коммент"))
+        || n.contains(QString::fromUtf8("толкован"))
+        || n.contains(QLatin1String("exposit"));
 }
 
 bool Module::openDatabase() const
