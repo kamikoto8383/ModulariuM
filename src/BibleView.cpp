@@ -2499,6 +2499,9 @@ void BibleView::loadChapter()
     int limit = isDictionary ? 100 : -1;
 
     QString html = m_module->getChapterText(m_currentBook, m_currentChapter, m_lastSearchQuery, limit);
+    // Номера Стронга в тексте (в т.ч. импортированные MyBible) — кликабельны
+    if (!isDictionary && !html.isEmpty())
+        html = linkifyStrongNums(linkifyBibleRefs(html));
     // Ссылки MyBible B:книга глава:стих → кликабельный mbible:
     {
         static const QRegularExpression re1(
@@ -3355,17 +3358,24 @@ void BibleView::onAnchorClicked(const QUrl &url)
         return;
     }
 
-    if (scheme == QLatin1String("s")) {
+    if (scheme == QLatin1String("s") || scheme == QLatin1String("dict")) {
         QString topic = url.path();
+        if (topic.startsWith(QLatin1Char('/'))) topic = topic.mid(1);
         if (topic.isEmpty()) topic = url.host();
         if (topic.isEmpty()) {
             QString s = url.toString(QUrl::RemoveScheme);
             if (s.startsWith(QLatin1Char(':'))) s = s.mid(1);
+            if (s.startsWith(QLatin1String("//"))) s = s.mid(2);
             topic = s;
         }
+        topic = QUrl::fromPercentEncoding(topic.toUtf8()).trimmed();
         QString html = Module::lookupInDictionaries(topic);
         if (html.isEmpty()) {
-            html = QString::fromUtf8("<i>Статья %1 не найдена в установленных словарях Стронга.</i>")
+            html = QString::fromUtf8(
+                       "<i>Статья «%1» не найдена в установленных словарях.</i><br/>"
+                       "<span style='color:#666;font-size:12px'>"
+                       "Установите словарь Стронга / лексикон через «Моя библиотека» → "
+                       "«Менеджер модулей» → «MyBible».</span>")
                        .arg(topic.toHtmlEscaped());
         }
         showWordInfo(html);

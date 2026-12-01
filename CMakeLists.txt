@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(ModulariuM VERSION 1.6.8 LANGUAGES CXX)
+project(ModulariuM VERSION 1.7.0 LANGUAGES CXX)
 # Executable binary remains "bibleapp" for deb path compatibility (/usr/share/bibleapp)
 
 set(CMAKE_CXX_STANDARD 17)

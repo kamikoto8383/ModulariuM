@@ -15,6 +15,7 @@
 #include <QRegularExpression>
 #include <QMetaObject>
 #include <QDir>
+#include <QFileInfo>
 #include <QColor>
 #include <QBrush>
 #include <QPalette>
@@ -816,46 +817,75 @@ void ModuleManagerDialog::onDeleteSelected()
 
 void ModuleManagerDialog::onConvertMyBible()
 {
-    const QString file = QFileDialog::getOpenFileName(
+    const QStringList files = QFileDialog::getOpenFileNames(
         this,
-        tr("Выберите модуль MyBible"),
+        tr("Выберите модули MyBible (можно несколько)"),
         QString(),
         tr("MyBible SQLite (*.SQLite3 *.sqlite3 *.sqlite *.db);;Все файлы (*)")
     );
-    if (file.isEmpty())
+    if (files.isEmpty())
         return;
 
     QProgressDialog prog(tr("Импорт MyBible…"), tr("Отмена"), 0, 100, this);
     prog.setWindowModality(Qt::WindowModal);
     prog.setMinimumDuration(0);
-    prog.setValue(5);
+    prog.setValue(1);
 
     connect(&m_converter, &Converter::progress, this, [&](int current, int total, const QString &status) {
         if (total > 0)
-            prog.setValue(10 + (current * 80) / total);
+            prog.setValue(qBound(0, (current * 90) / total, 90));
         prog.setLabelText(status);
         QCoreApplication::processEvents();
     });
 
     const QString outDir = m_manager->modulesPath();
-    auto result = m_converter.convertMyBible(file, outDir);
+    int installed = 0;
+    int failed = 0;
+    int entries = 0;
+    QStringList installedNames;
+    QStringList errors;
+
+    for (int i = 0; i < files.size(); ++i) {
+        prog.setLabelText(tr("Импорт %1 из %2: %3")
+                              .arg(i + 1)
+                              .arg(files.size())
+                              .arg(QFileInfo(files.at(i)).fileName()));
+        QCoreApplication::processEvents();
+
+        const auto result = m_converter.convertMyBible(files.at(i), outDir);
+        if (result.success) {
+            ++installed;
+            entries += result.versesConverted;
+            installedNames << result.detectedName;
+        } else {
+            ++failed;
+            errors << QStringLiteral("%1: %2")
+                          .arg(QFileInfo(files.at(i)).fileName(),
+                               result.message.isEmpty() ? tr("импорт не удался") : result.message);
+        }
+        prog.setValue(((i + 1) * 100) / files.size());
+    }
 
     prog.setValue(100);
-    if (!result.success) {
+    if (installed == 0) {
         QMessageBox::warning(this, tr("m.mybible"),
-                             result.message.isEmpty() ? tr("Импорт не удался.") : result.message);
+                             errors.isEmpty() ? tr("Импорт не удался.") : errors.join(QStringLiteral("\n")));
         return;
     }
 
-    QMessageBox::information(
-        this, tr("m.mybible"),
-        tr("Модуль «%1» установлен.\nКниг (букв): %2\nСтатей: %3")
-            .arg(result.detectedName)
-            .arg(result.booksConverted)
-            .arg(result.versesConverted));
+    QString summary = tr("Установлено модулей: %1\nВсего статей: %2")
+                          .arg(installed)
+                          .arg(entries);
+    if (!installedNames.isEmpty())
+        summary += QStringLiteral("\n\n") + installedNames.join(QStringLiteral("\n"));
+    if (failed > 0)
+        summary += QStringLiteral("\n\n") + tr("Не удалось: %1\n").arg(failed)
+                   + errors.join(QStringLiteral("\n"));
 
-    if (!result.detectedName.isEmpty())
-        m_currentModuleName = result.detectedName;
+    QMessageBox::information(this, tr("m.mybible"), summary);
+
+    if (!installedNames.isEmpty())
+        m_currentModuleName = installedNames.first();
     refreshList();
 }
 

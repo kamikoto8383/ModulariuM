@@ -59,7 +59,9 @@ public:
     QStringList bookNames() const;
 
     QString getVerseText(int book, int chapter, int verse) const;
-    QString getChapterText(int book, int chapter, const QString &highlightQuery = QString()) const;
+    /** limit < 0 — без ограничения (для словарей передаётся 100). */
+    QString getChapterText(int book, int chapter, const QString &highlightQuery = QString(),
+                           int limit = -1) const;
     int chapterCount(int book) const;
     int verseCount(int book, int chapter) const;
     /** Реально существующие номера глав (может включать 0 — «Введение»). */
@@ -76,6 +78,8 @@ public:
     static QString lookupStrongGloss(const QString &strongNum);
     /** Полная статья Стронга (HTML, с русским кратким значением). */
     static QString lookupStrongArticle(const QString &strongNum);
+    /** Статья из установленных словарей/лексиконов по теме (G1247, H430, слово и т.п.). */
+    static QString lookupInDictionaries(const QString &topic);
     /** Подобрать номер Стронга по форме слова / русской глоссе */
     static QString lookupStrongByWord(const QString &orig, const QString &gloss);
     /** Сноска из модулей type=footnotes: book/chapter/verse + marker (1, t, …) */

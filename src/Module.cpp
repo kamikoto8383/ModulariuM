@@ -1160,7 +1160,163 @@ static QString sanitizeStoredVerseHtml(QString html)
     return html.trimmed();
 }
 
-QString Module::getChapterText(int book, int chapter, const QString &highlightQuery) const
+/** Переписать ссылки MyBible (S:тема, B:книга глава:стих) в кликабельные схемы приложения. */
+static QString rewriteDictionaryLinks(const QString &html)
+{
+    static const QRegularExpression reHref(
+        QStringLiteral("href\\s*=\\s*(['\"])(.*?)\\1"),
+        QRegularExpression::CaseInsensitiveOption | QRegularExpression::DotMatchesEverythingOption);
+
+    QString out;
+    int pos = 0;
+    auto it = reHref.globalMatch(html);
+    while (it.hasNext()) {
+        const auto m = it.next();
+        out += html.mid(pos, int(m.capturedStart()) - pos);
+
+        QString target = m.captured(2).trimmed();
+        const QString low = target.toLower();
+        QString href = target;
+        if (low.startsWith(QLatin1String("s:"))) {
+            QString topic = target.mid(2).trimmed();
+            // не кодируем повторно уже закодированную тему
+            topic = QUrl::fromPercentEncoding(topic.toUtf8());
+            href = QStringLiteral("s:") + QString::fromLatin1(QUrl::toPercentEncoding(topic));
+        } else if (low.startsWith(QLatin1String("b:"))) {
+            static const QRegularExpression reB1(
+                QStringLiteral("^B:(\\d+)\\s+(\\d+):(\\d+)"),
+                QRegularExpression::CaseInsensitiveOption);
+            static const QRegularExpression reB2(
+                QStringLiteral("^B:(\\d+):(\\d+):(\\d+)"),
+                QRegularExpression::CaseInsensitiveOption);
+            auto bm = reB1.match(target);
+            if (!bm.hasMatch())
+                bm = reB2.match(target);
+            if (bm.hasMatch())
+                href = QStringLiteral("mbible:%1/%2/%3").arg(bm.captured(1), bm.captured(2), bm.captured(3));
+        }
+        out += QStringLiteral("href=\"%1\"").arg(href.toHtmlEscaped());
+        pos = int(m.capturedEnd());
+    }
+    out += html.mid(pos);
+    return out;
+}
+
+/** Санитайзер статей словарей: сохраняет оформление, списки, таблицы и ссылки. */
+static QString sanitizeDictionaryHtml(QString html)
+{
+    html.remove(QChar(0xFEFF));
+
+    static const QRegularExpression reScript(
+        QStringLiteral("<script[^>]*>.*?</script>"),
+        QRegularExpression::CaseInsensitiveOption | QRegularExpression::DotMatchesEverythingOption);
+    static const QRegularExpression reStyle(
+        QStringLiteral("<style[^>]*>.*?</style>"),
+        QRegularExpression::CaseInsensitiveOption | QRegularExpression::DotMatchesEverythingOption);
+    static const QRegularExpression reHead(
+        QStringLiteral("<head[^>]*>.*?</head>"),
+        QRegularExpression::CaseInsensitiveOption | QRegularExpression::DotMatchesEverythingOption);
+    static const QRegularExpression reComment(
+        QStringLiteral("<!--.*?-->"), QRegularExpression::DotMatchesEverythingOption);
+    html.replace(reScript, QStringLiteral(" "));
+    html.replace(reStyle, QStringLiteral(" "));
+    html.replace(reHead, QStringLiteral(" "));
+    html.replace(reComment, QStringLiteral(" "));
+
+    // MyBible-теги оформления → span
+    const QString heStyle = QStringLiteral(
+        "<span dir=\"rtl\" style=\"font-family:'Noto Serif Hebrew','DejaVu Sans',serif;"
+        "color:#1565c0;font-size:1.12em;\">");
+    html.replace(QRegularExpression(QStringLiteral("<heb\\b[^>]*>"), QRegularExpression::CaseInsensitiveOption), heStyle);
+    html.replace(QRegularExpression(QStringLiteral("<he\\b[^>]*>"), QRegularExpression::CaseInsensitiveOption), heStyle);
+    html.replace(QRegularExpression(QStringLiteral("</heb\\s*>"), QRegularExpression::CaseInsensitiveOption), QStringLiteral("</span>"));
+    html.replace(QRegularExpression(QStringLiteral("</he\\s*>"), QRegularExpression::CaseInsensitiveOption), QStringLiteral("</span>"));
+    html.replace(QRegularExpression(QStringLiteral("<el\\b[^>]*>"), QRegularExpression::CaseInsensitiveOption),
+                 QStringLiteral("<span style=\"color:#1565c0;font-weight:700;\">"));
+    html.replace(QRegularExpression(QStringLiteral("</el\\s*>"), QRegularExpression::CaseInsensitiveOption), QStringLiteral("</span>"));
+    html.replace(QRegularExpression(QStringLiteral("<df\\b[^>]*>"), QRegularExpression::CaseInsensitiveOption),
+                 QStringLiteral("<span style=\"color:#666;font-style:italic;font-weight:700;\">"));
+    html.replace(QRegularExpression(QStringLiteral("</df\\s*>"), QRegularExpression::CaseInsensitiveOption), QStringLiteral("</span>"));
+    html.replace(QRegularExpression(QStringLiteral("<bi\\b[^>]*>"), QRegularExpression::CaseInsensitiveOption),
+                 QStringLiteral("<span style=\"color:#2e7d32;\">"));
+    html.replace(QRegularExpression(QStringLiteral("</bi\\s*>"), QRegularExpression::CaseInsensitiveOption), QStringLiteral("</span>"));
+    html.replace(QRegularExpression(QStringLiteral("<nm\\b[^>]*>"), QRegularExpression::CaseInsensitiveOption),
+                 QStringLiteral("<span style=\"color:#1a120a;font-weight:700;\">"));
+    html.replace(QRegularExpression(QStringLiteral("</nm\\s*>"), QRegularExpression::CaseInsensitiveOption), QStringLiteral("</span>"));
+
+    // <font color="3"> — числовые цвета MyBible
+    {
+        static const QRegularExpression reFont(
+            QStringLiteral("<font\\b[^>]*color\\s*=\\s*[\"']?(\\d{1,2}|#[0-9a-fA-F]{3,8}|[a-zA-Z]+)[\"']?[^>]*>"),
+            QRegularExpression::CaseInsensitiveOption);
+        QString out;
+        int pos = 0;
+        auto it = reFont.globalMatch(html);
+        while (it.hasNext()) {
+            const auto m = it.next();
+            out += html.mid(pos, int(m.capturedStart()) - pos);
+            const QString c = m.captured(1);
+            QString color;
+            bool ok = false;
+            const int idx = c.toInt(&ok);
+            if (ok) {
+                static const char *palette[] = {
+                    "#1a120a", "#c62828", "#2e7d32", "#1565c0", "#6a1b9a",
+                    "#8a5a2b", "#00838f", "#ef6c00", "#37474f", "#ad1457"
+                };
+                color = QString::fromLatin1(palette[qBound(0, idx, 9)]);
+            } else {
+                color = c;
+            }
+            out += QStringLiteral("<span style=\"color:%1;\">").arg(color);
+            pos = int(m.capturedEnd());
+        }
+        out += html.mid(pos);
+        html = out;
+        html.replace(QRegularExpression(QStringLiteral("</font\\s*>"), QRegularExpression::CaseInsensitiveOption),
+                     QStringLiteral("</span>"));
+        html.replace(QRegularExpression(QStringLiteral("<font\\b[^>]*>"), QRegularExpression::CaseInsensitiveOption),
+                     QStringLiteral("<span>"));
+    }
+
+    // Ссылки: S:… / B:…
+    html = rewriteDictionaryLinks(html);
+
+    // Безопасные атрибуты
+    static const QRegularExpression reEventAttr(
+        QStringLiteral("\\s+on[a-zA-Z]+\\s*=\\s*(?:\"[^\"]*\"|'[^']*'|[^\\s>]+)"));
+    static const QRegularExpression reJsHref(
+        QStringLiteral("href\\s*=\\s*['\"]\\s*javascript:[^'\"]*['\"]"),
+        QRegularExpression::CaseInsensitiveOption);
+    html.replace(reEventAttr, QString());
+    html.replace(reJsHref, QStringLiteral("href=\"#\""));
+
+    static const QRegularExpression reImg(
+        QStringLiteral("<img\\b[^>]*>"), QRegularExpression::CaseInsensitiveOption);
+    html.replace(reImg, QString());
+
+    // Убираем html/body-обёртки, оставляя содержимое
+    static const QRegularExpression reWrapper(
+        QStringLiteral("</?(?:html|body)\\b[^>]*>"), QRegularExpression::CaseInsensitiveOption);
+    html.replace(reWrapper, QString());
+
+    // Разрешённые теги (оформление статей)
+    static const QRegularExpression reOther(
+        QStringLiteral("<(?!/?(?:a|b|i|u|s|strike|sup|sub|br|p|div|span|ul|ol|li|"
+                       "table|thead|tbody|tfoot|tr|td|th|hr|center|blockquote)\\b)[^>]*>"),
+        QRegularExpression::CaseInsensitiveOption);
+    html.replace(reOther, QString());
+
+    // Ссылки делаем заметными
+    static const QRegularExpression reAnchor(
+        QStringLiteral("<a\\b(?![^>]*style\\s*=)"), QRegularExpression::CaseInsensitiveOption);
+    html.replace(reAnchor, QStringLiteral("<a style=\"color:#6b3a1a;text-decoration:underline;\""));
+
+    html.replace(QChar(0x00A0), QLatin1Char(' '));
+    return html.trimmed();
+}
+
+QString Module::getChapterText(int book, int chapter, const QString &highlightQuery, int limit) const
 {
     if (!openDatabase())
         return {};
@@ -1179,16 +1335,44 @@ QString Module::getChapterText(int book, int chapter, const QString &highlightQu
         }
     }
 
+    // Словари: статья уже подготовлена конвертером/модулем — не прогоняем её
+    // через санитайзер стихов (он удаляет div/ul/span и ссылки).
+    const QString typeLowForDict = m_type.toLower();
+    const bool dictionaryModule =
+        typeLowForDict.contains(QLatin1String("dict"))
+        || typeLowForDict.contains(QLatin1String("strong"))
+        || typeLowForDict.contains(QLatin1String("lexicon"))
+        || typeLowForDict.contains(QString::fromUtf8("слов"))
+        || typeLowForDict.contains(QLatin1String("concord"))
+        || typeLowForDict.contains(QString::fromUtf8("симфон"));
+
     QSqlQuery query(m_db);
     if (hasOrigCol)
-        query.prepare("SELECT verse, text, text_orig FROM verses WHERE book = ? AND chapter = ? ORDER BY verse");
+        query.prepare(QStringLiteral("SELECT verse, text, text_orig FROM verses "
+                                     "WHERE book = ? AND chapter = ? ORDER BY verse LIMIT ?"));
     else
-        query.prepare("SELECT verse, text FROM verses WHERE book = ? AND chapter = ? ORDER BY verse");
+        query.prepare(QStringLiteral("SELECT verse, text FROM verses "
+                                     "WHERE book = ? AND chapter = ? ORDER BY verse LIMIT ?"));
     query.addBindValue(book);
     query.addBindValue(chapter);
+    query.addBindValue(limit >= 0 ? limit : -1);
     if (!query.exec()) {
         qWarning() << "getChapterText failed:" << book << chapter << query.lastError();
         return {};
+    }
+
+    if (dictionaryModule) {
+        QString out;
+        while (query.next()) {
+            const int v = query.value(0).toInt();
+            QString article = query.value(1).toString();
+            if (article.trimmed().isEmpty())
+                continue;
+            article = sanitizeDictionaryHtml(article);
+            out += QStringLiteral("<div id='v%1' style='margin:0 0 1.1em 0;'>%2</div>")
+                       .arg(v).arg(article);
+        }
+        return out;
     }
 
     QString result;
@@ -2329,11 +2513,13 @@ QString Module::lookupFootnote(const QString &bookName, int chapter, int verse, 
         .arg(searchMk.toHtmlEscaped());
 }
 
+static QString dictionaryGlossFromModules(const QString &strongNum);
+
 QString Module::lookupStrongGloss(const QString &strongNum)
 {
-    QSqlDatabase &db = strongsDb();
-    if (!db.isOpen()) return {};
     QString full = normalizeStrongNum(strongNum);
+    QSqlDatabase &db = strongsDb();
+    if (db.isOpen()) {
     QSqlQuery q(db);
     q.prepare("SELECT gloss_ru, gloss_en FROM strongs WHERE num = ? LIMIT 1");
     q.addBindValue(full);
@@ -2377,6 +2563,518 @@ QString Module::lookupStrongGloss(const QString &strongNum)
         if (q.exec() && q.next())
             return q.value(0).toString();
     }
+    }
+    // Пользовательские словари (MyBible / конвертированные)
+    return dictionaryGlossFromModules(full);
+}
+
+// ───────────────────────── Словари MyBible / Стронга ─────────────────────────
+
+struct DictionaryModuleCandidate {
+    QString path;
+    QString name;
+    QString type;
+    int rank = 0;
+};
+
+static int dictionaryRankForName(const QString &name)
+{
+    const QString n = name.toLower();
+    if (n.contains(QString::fromUtf8("журом")))
+        return 0;
+    if (n.contains(QString::fromUtf8("дворец")) || n.contains(QString::fromUtf8("полный")))
+        return 1;
+    if (n.contains(QLatin1String("lexicon")) || n.contains(QString::fromUtf8("лексикон")))
+        return 2;
+    if (n.contains(QString::fromUtf8("симфон")) || n.contains(QLatin1String("concord")))
+        return 3;
+    if (n.contains(QLatin1String("strong")) || n.contains(QString::fromUtf8("стронг")))
+        return 4;
+    return 5;
+}
+
+static QStringList dictionaryModuleRoots()
+{
+    QStringList roots;
+    const QString appData = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    roots << appData + QStringLiteral("/modules");
+    roots << QDir::homePath() + QStringLiteral("/.local/share/ModulariuM/modules");
+    roots << QDir::homePath() + QStringLiteral("/.local/share/bibleapp/modules");
+    roots << QDir::homePath() + QStringLiteral("/.config/ModulariuM/modules");
+    roots << QDir::homePath() + QStringLiteral("/.config/bibleapp/modules");
+    roots.removeDuplicates();
+    return roots;
+}
+
+static QVector<DictionaryModuleCandidate> dictionaryModuleCandidates()
+{
+    QVector<DictionaryModuleCandidate> out;
+    for (const QString &root : dictionaryModuleRoots()) {
+        QDir dir(root);
+        if (!dir.exists())
+            continue;
+        const QStringList folders = dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+        for (const QString &folder : folders) {
+            const QString path = dir.absoluteFilePath(folder);
+            QFile mf(path + QStringLiteral("/module.json"));
+            if (!mf.exists() || !mf.open(QIODevice::ReadOnly))
+                continue;
+            QJsonParseError err;
+            const QJsonDocument doc = QJsonDocument::fromJson(mf.readAll(), &err);
+            mf.close();
+            if (err.error != QJsonParseError::NoError || !doc.isObject())
+                continue;
+            const QJsonObject obj = doc.object();
+            const QString name = obj.value(QStringLiteral("name")).toString();
+            const QString type = obj.value(QStringLiteral("type")).toString().toLower();
+            const bool dictLike =
+                type.contains(QLatin1String("dict"))
+                || type.contains(QLatin1String("strong"))
+                || type.contains(QLatin1String("lexicon"))
+                || type.contains(QString::fromUtf8("слов"))
+                || type.contains(QLatin1String("concord"))
+                || type.contains(QString::fromUtf8("симфон"))
+                || name.contains(QString::fromUtf8("стронг"), Qt::CaseInsensitive)
+                || name.contains(QString::fromUtf8("лексикон"), Qt::CaseInsensitive)
+                || name.contains(QString::fromUtf8("дворец"), Qt::CaseInsensitive)
+                || name.contains(QString::fromUtf8("журом"), Qt::CaseInsensitive)
+                || name.contains(QString::fromUtf8("симфон"), Qt::CaseInsensitive);
+            if (!dictLike)
+                continue;
+            if (!QFile::exists(path + QStringLiteral("/data.sqlite")))
+                continue;
+            DictionaryModuleCandidate c;
+            c.path = path;
+            c.name = name;
+            c.type = type;
+            c.rank = dictionaryRankForName(name);
+            out.append(c);
+        }
+    }
+    std::sort(out.begin(), out.end(), [](const DictionaryModuleCandidate &a,
+                                         const DictionaryModuleCandidate &b) {
+        if (a.rank != b.rank)
+            return a.rank < b.rank;
+        return a.name.localeAwareCompare(b.name) < 0;
+    });
+    return out;
+}
+
+static QStringList dictionaryTopicVariants(const QString &rawIn)
+{
+    QString raw = rawIn.trimmed();
+    raw = QUrl::fromPercentEncoding(raw.toUtf8()).trimmed();
+    if (raw.startsWith(QLatin1String("S:"), Qt::CaseInsensitive)
+        || raw.startsWith(QLatin1String("s:"), Qt::CaseInsensitive))
+        raw = raw.mid(2).trimmed();
+    if (raw.startsWith(QLatin1String("dict:"), Qt::CaseInsensitive))
+        raw = raw.mid(5).trimmed();
+    while (raw.size() >= 2
+           && ((raw.startsWith(QLatin1Char('"')) && raw.endsWith(QLatin1Char('"')))
+               || (raw.startsWith(QLatin1Char('\'')) && raw.endsWith(QLatin1Char('\'')))))
+        raw = raw.mid(1, raw.size() - 2).trimmed();
+
+    QStringList variants;
+    if (raw.isEmpty())
+        return variants;
+
+    auto addStrong = [&](const QString &prefix, const QString &num) {
+        QString digits = num;
+        while (digits.startsWith(QLatin1Char('0')) && digits.size() > 1)
+            digits = digits.mid(1);
+        if (!digits.isEmpty())
+            variants << prefix + digits;
+    };
+
+    bool onlyDigits = true;
+    for (QChar c : raw) {
+        if (!c.isDigit()) {
+            onlyDigits = false;
+            break;
+        }
+    }
+
+    const QString upper = raw.toUpper();
+    if (onlyDigits) {
+        addStrong(QStringLiteral("G"), raw);
+        addStrong(QStringLiteral("H"), raw);
+        variants << raw;
+    } else if (upper.startsWith(QLatin1Char('G')) || upper.startsWith(QLatin1Char('H'))) {
+        const QString letter = upper.left(1);
+        QString rest = upper.mid(1).trimmed();
+        if (rest.startsWith(QLatin1Char(' ')))
+            rest = rest.mid(1).trimmed();
+        QString digits;
+        int i = 0;
+        while (i < rest.size() && rest.at(i).isDigit()) {
+            digits += rest.at(i);
+            ++i;
+        }
+        if (!digits.isEmpty()) {
+            addStrong(letter, digits);
+            const QString suffix = rest.mid(i).trimmed();
+            if (!suffix.isEmpty())
+                variants << letter + digits + suffix;
+        } else {
+            variants << raw << upper;
+        }
+    } else {
+        variants << raw << upper;
+    }
+
+    // «G 1247», «G1247a», «H0430»
+    variants << raw.simplified() << raw.toLower();
+    variants.removeDuplicates();
+    return variants;
+}
+
+static QString dictionaryPlainText(QString html)
+{
+    static const QRegularExpression reTags(QStringLiteral("<[^>]+>"));
+    html.replace(reTags, QStringLiteral(" "));
+    const QString amp = QStringLiteral("&");
+    html.replace(amp + QStringLiteral("nbsp;"), QStringLiteral(" "));
+    html.replace(amp + QStringLiteral("amp;"), amp);
+    html.replace(amp + QStringLiteral("lt;"), QStringLiteral("<"));
+    html.replace(amp + QStringLiteral("gt;"), QStringLiteral(">"));
+    html.replace(amp + QStringLiteral("quot;"), QStringLiteral("\""));
+    html.replace(QRegularExpression(QStringLiteral("&#(\\d+);")), QStringLiteral(" "));
+    html = html.simplified();
+    return html;
+}
+
+/** Нормализация словоформы: без диакритики, нижний регистр, σ вместо ς. */
+static QString dictionaryFormNorm(const QString &in)
+{
+    const QString nfd = in.normalized(QString::NormalizationForm_D);
+    QString out;
+    for (QChar ch : nfd) {
+        if (ch.category() == QChar::Mark_NonSpacing
+            || ch.category() == QChar::Mark_SpacingCombining)
+            continue;
+        if (ch == QChar(0x03C2))
+            ch = QChar(0x03C3);
+        out.append(ch.toLower());
+    }
+    return out.simplified();
+}
+
+static QString dictionaryGlossFromModules(const QString &strongNum)
+{
+    static QHash<QString, QString> cache;
+    const QString key = strongNum.trimmed().toUpper();
+    if (cache.contains(key))
+        return cache.value(key);
+
+    const QStringList variants = dictionaryTopicVariants(key);
+    const QVector<DictionaryModuleCandidate> candidates = dictionaryModuleCandidates();
+    for (const DictionaryModuleCandidate &cand : candidates) {
+        const QString dbPath = cand.path + QStringLiteral("/data.sqlite");
+        const QString conn = QStringLiteral("dict_gloss_%1").arg(qHash(dbPath + key));
+        QString gloss;
+        {
+            if (QSqlDatabase::contains(conn))
+                QSqlDatabase::removeDatabase(conn);
+            QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), conn);
+            db.setDatabaseName(dbPath);
+            db.setConnectOptions(QStringLiteral("QSQLITE_OPEN_READONLY"));
+            if (db.open()) {
+                QSqlQuery q(db);
+                for (const QString &var : variants) {
+                    q.prepare(QStringLiteral(
+                        "SELECT short_definition, definition FROM dictionary "
+                        "WHERE topic = ? COLLATE NOCASE LIMIT 1"));
+                    q.addBindValue(var);
+                    if (!q.exec() || !q.next())
+                        continue;
+                    QString shortDef = q.value(0).toString().trimmed();
+                    QString def = q.value(1).toString();
+                    QString text = dictionaryPlainText(shortDef.isEmpty() ? def : shortDef);
+                    if (text.isEmpty())
+                        continue;
+                    // Отбросить ведущую лемму без кириллицы
+                    int firstCyr = -1;
+                    for (int i = 0; i < text.size(); ++i) {
+                        const uint u = text.at(i).unicode();
+                        if ((u >= 0x0400 && u <= 0x04FF) || u == 0x0451 || u == 0x0401) {
+                            firstCyr = i;
+                            break;
+                        }
+                    }
+                    if (firstCyr > 0)
+                        text = text.mid(firstCyr).trimmed();
+                    int cut = text.indexOf(QRegularExpression(QStringLiteral("[;\\.]")));
+                    if (cut > 6 && cut < 160)
+                        text = text.left(cut).trimmed();
+                    else if (text.size() > 160)
+                        text = text.left(157) + QStringLiteral("...");
+                    gloss = text;
+                    break;
+                }
+            }
+            db.close();
+        }
+        QSqlDatabase::removeDatabase(conn);
+        if (!gloss.isEmpty()) {
+            cache.insert(key, gloss);
+            return gloss;
+        }
+    }
+    cache.insert(key, QString());
+    return {};
+}
+
+static QString dictionaryCognatesHtml(QSqlDatabase &db, const QString &topic)
+{
+    QString groupId;
+    {
+        QSqlQuery q(db);
+        q.prepare(QStringLiteral(
+            "SELECT group_id FROM cognate_strong_numbers WHERE strong_number = ? COLLATE NOCASE LIMIT 1"));
+        q.addBindValue(topic);
+        if (q.exec() && q.next())
+            groupId = q.value(0).toString();
+    }
+    if (groupId.isEmpty())
+        return {};
+
+    QStringList links;
+    {
+        QSqlQuery q(db);
+        q.prepare(QStringLiteral(
+            "SELECT strong_number FROM cognate_strong_numbers WHERE group_id = ? "
+            "ORDER BY strong_number"));
+        q.addBindValue(groupId);
+        if (q.exec()) {
+            while (q.next()) {
+                const QString num = q.value(0).toString().trimmed();
+                if (num.isEmpty() || num.compare(topic, Qt::CaseInsensitive) == 0)
+                    continue;
+                links << QStringLiteral("<a href=\"s:%1\">%2</a>")
+                             .arg(QString::fromLatin1(QUrl::toPercentEncoding(num)),
+                                  num.toHtmlEscaped());
+            }
+        }
+    }
+    if (links.isEmpty())
+        return {};
+
+    QString prefix = QString::fromUtf8("Однокоренные:");
+    {
+        QSqlQuery q(db);
+        if (q.exec(QStringLiteral(
+                "SELECT value FROM info WHERE name = 'cognate_strong_numbers_info' LIMIT 1"))
+            && q.next()) {
+            QString tpl = q.value(0).toString();
+            if (!tpl.trimmed().isEmpty()) {
+                tpl.replace(QStringLiteral("%s"), links.join(QStringLiteral(", ")));
+                tpl = sanitizeDictionaryHtml(tpl);
+                return QStringLiteral("<div style=\"margin-top:10px; padding-top:8px; "
+                                      "border-top:1px solid #e0d0b0; font-size:13px;\">%1</div>")
+                    .arg(tpl);
+            }
+        }
+    }
+    return QStringLiteral("<div style=\"margin-top:10px; padding-top:8px; "
+                          "border-top:1px solid #e0d0b0; font-size:13px;\">"
+                          "<b>%1</b> %2</div>")
+        .arg(prefix, links.join(QStringLiteral(", ")));
+}
+
+QString Module::lookupInDictionaries(const QString &topicIn)
+{
+    const QStringList variants = dictionaryTopicVariants(topicIn);
+    if (variants.isEmpty())
+        return {};
+
+    const QVector<DictionaryModuleCandidate> candidates = dictionaryModuleCandidates();
+    for (const DictionaryModuleCandidate &cand : candidates) {
+        const QString dbPath = cand.path + QStringLiteral("/data.sqlite");
+        const QString conn = QStringLiteral("dict_lookup_%1")
+                                 .arg(qHash(dbPath + variants.first()));
+        QString result;
+        {
+            if (QSqlDatabase::contains(conn))
+                QSqlDatabase::removeDatabase(conn);
+            QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), conn);
+            db.setDatabaseName(dbPath);
+            db.setConnectOptions(QStringLiteral("QSQLITE_OPEN_READONLY"));
+            if (db.open()) {
+                const QStringList tables = db.tables();
+                const bool hasDictionary = tables.contains(QStringLiteral("dictionary"), Qt::CaseInsensitive);
+                const bool hasStrongs = tables.contains(QStringLiteral("strongs"), Qt::CaseInsensitive);
+
+                auto makeHeader = [&](const QString &topic) {
+                    QString h = QStringLiteral(
+                        "<div style=\"margin-bottom:8px;\">"
+                        "<span style=\"font-size:16px;font-weight:700;color:#6b2c0d;\">%1</span>")
+                                    .arg(topic.toHtmlEscaped());
+                    if (!cand.name.isEmpty())
+                        h += QStringLiteral(" <span style=\"color:#8a7a68;font-size:12px;\">· %1</span>")
+                                 .arg(cand.name.toHtmlEscaped());
+                    h += QStringLiteral("</div>");
+                    return h;
+                };
+
+                if (hasDictionary) {
+                    auto loadArticle = [&](const QString &topic) -> QString {
+                        QSqlQuery q(db);
+                        q.prepare(QStringLiteral(
+                            "SELECT definition, short_definition FROM dictionary "
+                            "WHERE topic = ? COLLATE NOCASE LIMIT 1"));
+                        q.addBindValue(topic);
+                        if (!q.exec() || !q.next())
+                            return {};
+                        QString html = sanitizeDictionaryHtml(q.value(0).toString());
+                        if (html.isEmpty()) {
+                            const QString shortDef = q.value(1).toString().trimmed();
+                            if (!shortDef.isEmpty())
+                                html = shortDef.toHtmlEscaped();
+                        }
+                        if (html.isEmpty())
+                            return {};
+                        QString out = makeHeader(topic);
+                        out += QStringLiteral("<div style=\"line-height:1.5;\">%1</div>").arg(html);
+                        out += dictionaryCognatesHtml(db, topic);
+                        return out;
+                    };
+
+                    // 1) точное совпадение темы
+                    for (const QString &var : variants) {
+                        QSqlQuery q(db);
+                        q.prepare(QStringLiteral(
+                            "SELECT topic FROM dictionary WHERE topic = ? COLLATE NOCASE LIMIT 1"));
+                        q.addBindValue(var);
+                        if (!q.exec() || !q.next())
+                            continue;
+                        result = loadArticle(q.value(0).toString());
+                        if (!result.isEmpty())
+                            break;
+                    }
+
+                    // 2) ссылка вида S:<слово> — ищем статью, где эта форма упоминается
+                    if (result.isEmpty()) {
+                        QString lemma = topicIn.trimmed();
+                        lemma = QUrl::fromPercentEncoding(lemma.toUtf8()).trimmed();
+                        if (lemma.startsWith(QLatin1String("S:"), Qt::CaseInsensitive))
+                            lemma = lemma.mid(2).trimmed();
+                        if (!lemma.isEmpty()) {
+                            QString foundTopic;
+                            const bool hasForms = tables.contains(
+                                QStringLiteral("dictionary_forms"), Qt::CaseInsensitive);
+                            if (hasForms) {
+                                for (const QString &var : variants) {
+                                    QSqlQuery q(db);
+                                    q.prepare(QStringLiteral(
+                                        "SELECT topic FROM dictionary_forms "
+                                        "WHERE form = ? COLLATE NOCASE LIMIT 1"));
+                                    q.addBindValue(var);
+                                    if (q.exec() && q.next()) {
+                                        foundTopic = q.value(0).toString();
+                                        break;
+                                    }
+                                }
+                                if (foundTopic.isEmpty()) {
+                                    QSqlQuery q(db);
+                                    q.prepare(QStringLiteral(
+                                        "SELECT topic FROM dictionary_forms "
+                                        "WHERE form_norm = ? LIMIT 1"));
+                                    q.addBindValue(dictionaryFormNorm(lemma));
+                                    if (q.exec() && q.next())
+                                        foundTopic = q.value(0).toString();
+                                }
+                            }
+                            if (foundTopic.isEmpty()) {
+                                const QStringList patterns = {
+                                    QStringLiteral("%S:") + lemma + QStringLiteral("%"),
+                                    QStringLiteral("%S:") + QString::fromLatin1(QUrl::toPercentEncoding(lemma)) + QStringLiteral("%")
+                                };
+                                for (const QString &pat : patterns) {
+                                    QSqlQuery q(db);
+                                    q.prepare(QStringLiteral(
+                                        "SELECT topic FROM dictionary "
+                                        "WHERE raw_definition LIKE ? LIMIT 1"));
+                                    q.addBindValue(pat);
+                                    if (q.exec() && q.next()) {
+                                        foundTopic = q.value(0).toString();
+                                        break;
+                                    }
+                                }
+                            }
+                            if (!foundTopic.isEmpty())
+                                result = loadArticle(foundTopic);
+                        }
+                    }
+                }
+
+                if (result.isEmpty() && hasStrongs) {
+                    for (const QString &var : variants) {
+                        QSqlQuery q(db);
+                        q.prepare(QStringLiteral(
+                            "SELECT num, lemma, gloss_ru, gloss_en, def_en FROM strongs "
+                            "WHERE num = ? COLLATE NOCASE LIMIT 1"));
+                        q.addBindValue(var);
+                        if (!q.exec() || !q.next())
+                            continue;
+                        const QString num = q.value(0).toString();
+                        const QString lemma = q.value(1).toString();
+                        const QString ru = q.value(2).toString().trimmed();
+                        const QString en = q.value(3).toString().trimmed();
+                        result = makeHeader(num);
+                        result += QStringLiteral("<div style=\"line-height:1.5;\">");
+                        if (!lemma.isEmpty())
+                            result += QStringLiteral("<div style=\"font-size:16px;color:#1565c0;\">%1</div>")
+                                          .arg(lemma.toHtmlEscaped());
+                        const QString body = !ru.isEmpty() ? ru : en;
+                        if (!body.isEmpty())
+                            result += QStringLiteral("<div>%1</div>")
+                                          .arg(body.toHtmlEscaped().replace(QStringLiteral("\n"),
+                                                                            QStringLiteral("<br>")));
+                        result += QStringLiteral("</div>");
+                        break;
+                    }
+                }
+
+                // 3) старый формат: статья в verses, тема в начале жирным
+                if (result.isEmpty() && !hasDictionary) {
+                    for (const QString &var : variants) {
+                        QSqlQuery q(db);
+                        q.prepare(QStringLiteral(
+                            "SELECT text FROM verses WHERE text LIKE ? ESCAPE '\\' LIMIT 5"));
+                        q.addBindValue(QStringLiteral("%") + var + QStringLiteral("%"));
+                        if (!q.exec())
+                            continue;
+                        while (q.next()) {
+                            const QString text = q.value(0).toString();
+                            const int idx = text.indexOf(var, 0, Qt::CaseInsensitive);
+                            if (idx < 0)
+                                continue;
+                            if (idx > 0) {
+                                const QChar prev = text.at(idx - 1);
+                                if (prev.isLetterOrNumber())
+                                    continue;
+                            }
+                            const int after = idx + var.size();
+                            if (after < text.size() && text.at(after).isDigit())
+                                continue;
+                            if (idx > 120 && !text.left(idx).contains(QLatin1String("<b")))
+                                continue;
+                            result = makeHeader(var);
+                            result += QStringLiteral("<div style=\"line-height:1.5;\">%1</div>")
+                                          .arg(sanitizeDictionaryHtml(text));
+                            break;
+                        }
+                        if (!result.isEmpty())
+                            break;
+                    }
+                }
+            }
+            db.close();
+        }
+        QSqlDatabase::removeDatabase(conn);
+        if (!result.isEmpty())
+            return result;
+    }
     return {};
 }
 
@@ -2385,6 +3083,13 @@ QString Module::lookupStrongArticle(const QString &strongNum)
     QString full = normalizeStrongNum(strongNum);
     if (full.isEmpty())
         return {};
+
+    // Сначала — установленные пользователем словари/лексиконы
+    {
+        const QString fromModules = lookupInDictionaries(full);
+        if (!fromModules.isEmpty())
+            return fromModules;
+    }
 
     auto hasCyrillic = [](const QString &s) {
         for (QChar ch : s) {

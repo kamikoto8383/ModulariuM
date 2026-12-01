@@ -39,7 +39,7 @@ int main(int argc, char *argv[])
     QApplication app(argc, argv);
     QApplication::setOrganizationName(QStringLiteral("ModulariuM"));
     QApplication::setApplicationName(QStringLiteral("ModulariuM"));
-    QApplication::setApplicationVersion(QStringLiteral("1.6.0"));
+    QApplication::setApplicationVersion(QStringLiteral("1.7.0"));
     QApplication::setApplicationDisplayName(QString::fromUtf8("ModulariuM beta"));
     QLocale::setDefault(QLocale(QLocale::Russian, QLocale::Russia));
 
