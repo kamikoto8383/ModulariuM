@@ -1,6 +1,10 @@
 #include <QUrl>
 #include <QPair>
 #include <functional>
+#include <QApplication>
+#include <QClipboard>
+#include <QTextDocument>
+#include <QCursor>
 #include <QCoreApplication>
 #include <QStandardPaths>
 #include <QDir>
@@ -2488,7 +2492,13 @@ void BibleView::loadChapter()
         return;
     }
 
-    QString html = m_module->getChapterText(m_currentBook, m_currentChapter, m_lastSearchQuery);
+    const QString type = m_module->type().toLower();
+    const bool isDictionary = type.contains(QLatin1String("dict"))
+                              || type.contains(QString::fromUtf8("слов"))
+                              || type.contains(QLatin1String("concord"));
+    int limit = isDictionary ? 100 : -1;
+
+    QString html = m_module->getChapterText(m_currentBook, m_currentChapter, m_lastSearchQuery, limit);
     // Ссылки MyBible B:книга глава:стих → кликабельный mbible:
     {
         static const QRegularExpression re1(
@@ -2506,10 +2516,6 @@ void BibleView::loadChapter()
             "<p style='color:#666'>Нет текста для %1, глава %2.</p>")
             .arg(m_bookCombo->currentText()).arg(m_currentChapter));
     } else {
-        const QString type = m_module->type().toLower();
-        const bool isDictionary = type.contains(QLatin1String("dict"))
-                                  || type.contains(QString::fromUtf8("слов"))
-                                  || type.contains(QLatin1String("concord"));
         const QString chapterTitle = (m_currentChapter == 0)
                                          ? QString::fromUtf8("Введение")
                                          : QString::number(m_currentChapter);
@@ -3096,8 +3102,8 @@ void BibleView::onAnchorClicked(const QUrl &url)
     const QString scheme = url.scheme().toLower();
     if (scheme == QLatin1String("mbible") || scheme == QLatin1String("b")) {
         int book = 0, chapter = 0, verse = 0;
+        QString parsedBookName;
         if (scheme == QLatin1String("mbible")) {
-            // mbible:10/1/1  или path /10/1/1
             QString p = url.path();
             if (p.startsWith(QLatin1Char('/')))
                 p = p.mid(1);
@@ -3110,21 +3116,27 @@ void BibleView::onAnchorClicked(const QUrl &url)
                 verse = parts[2].toInt();
             }
         } else {
-            // B:20 28:40
             QString s = url.toString();
             if (s.startsWith(QStringLiteral("B:"), Qt::CaseInsensitive))
                 s = s.mid(2);
-            QRegularExpression re(QStringLiteral("^\\s*(\\d+)\\s+(\\d+):(\\d+)"));
-            auto m = re.match(s);
-            if (m.hasMatch()) {
-                book = m.captured(1).toInt();
-                chapter = m.captured(2).toInt();
-                verse = m.captured(3).toInt();
+            QRegularExpression reNum(QStringLiteral("^\\s*(\\d+)\\s+(\\d+):(\\d+)"));
+            auto mNum = reNum.match(s);
+            if (mNum.hasMatch()) {
+                book = mNum.captured(1).toInt();
+                chapter = mNum.captured(2).toInt();
+                verse = mNum.captured(3).toInt();
+            } else {
+                QRegularExpression reName(QStringLiteral("^\\s*(.+?)\\s+(\\d+):(\\d+)"));
+                auto mName = reName.match(s);
+                if (mName.hasMatch()) {
+                    parsedBookName = mName.captured(1).trimmed();
+                    chapter = mName.captured(2).toInt();
+                    verse = mName.captured(3).toInt();
+                }
             }
         }
 
-        if (book > 0 && chapter > 0 && verse > 0) {
-            // Имя книги по номеру MyBible (русские модули)
+        if ((book > 0 || !parsedBookName.isEmpty()) && chapter > 0 && verse > 0) {
             static const QHash<int, QString> kBooks = []() {
                 QHash<int, QString> h;
                 const struct { int n; const char *name; } t[] = {
@@ -3144,7 +3156,6 @@ void BibleView::onAnchorClicked(const QUrl &url)
                     {640,"Филиппийцам"},{650,"Колоссянам"},{660,"1 Фессалоникийцам"},
                     {670,"2 Фессалоникийцам"},{680,"1 Тимофею"},{690,"2 Тимофею"},
                     {700,"Титу"},{710,"Филимону"},{720,"Евреям"},{730,"Откровение"},
-                    // второканонические (часто в русских модулях)
                     {165,"2 Ездры"},{170,"Товит"},{180,"Иудифь"},{270,"Премудрость Соломона"},
                     {280,"Премудрость Сираха"},{315,"Послание Иеремии"},{320,"Варух"},
                     {462,"1 Маккавейская"},{464,"2 Маккавейская"},{466,"3 Маккавейская"}
@@ -3154,7 +3165,33 @@ void BibleView::onAnchorClicked(const QUrl &url)
                 return h;
             }();
 
-            const QString bookName = kBooks.value(book, QString::fromUtf8("Книга %1").arg(book));
+            QString bookName = parsedBookName;
+            if (bookName.isEmpty()) {
+                if (kBooks.contains(book)) {
+                    bookName = kBooks.value(book);
+                } else if (book >= 1 && book <= 66) {
+                    static const char *stdBooks[] = {
+                        "", "Бытие", "Исход", "Левит", "Числа", "Второзаконие",
+                        "Иисус Навин", "Судьи", "Руфь", "1 Царств", "2 Царств",
+                        "3 Царств", "4 Царств", "1 Паралипоменон", "2 Паралипоменон", "Ездра", "Неемия",
+                        "Есфирь", "Иов", "Псалтирь", "Притчи", "Екклесиаст",
+                        "Песнь Песней", "Исаия", "Иеремия", "Плач Иеремии", "Иезекииль", "Даниил",
+                        "Осия", "Иоиль", "Амос", "Авдий", "Иона", "Михей", "Наум", "Аввакум",
+                        "Софония", "Аггей", "Захария", "Малахия",
+                        "Матфей", "Марк", "Лука", "Иоанн", "Деяния",
+                        "Иаков", "1 Петра", "2 Петра", "1 Иоанна", "2 Иоанна", "3 Иоанна", "Иуда",
+                        "Римлянам", "1 Коринфянам", "2 Коринфянам", "Галатам", "Ефесянам",
+                        "Филиппийцам", "Колоссянам", "1 Фессалоникийцам", "2 Фессалоникийцам",
+                        "1 Тимофею", "2 Тимофею", "Титу", "Филимону", "Евреям", "Откровение"
+                    };
+                    if (book < int(sizeof(stdBooks)/sizeof(stdBooks[0])))
+                        bookName = QString::fromUtf8(stdBooks[book]);
+                }
+                if (bookName.isEmpty()) {
+                    bookName = QString::fromUtf8("Книга %1").arg(book);
+                }
+            }
+
             const QString ref = QStringLiteral("%1 %2:%3").arg(bookName).arg(chapter).arg(verse);
 
             // Пытаемся взять текст стиха из установленного синодального/библейского модуля
@@ -3184,6 +3221,118 @@ void BibleView::onAnchorClicked(const QUrl &url)
         return;
     }
 
+    if (scheme == QLatin1String("menu")) {
+        QString path = url.path();
+        if (path.startsWith(QLatin1Char('/'))) path = path.mid(1);
+        QStringList parts = path.split('/');
+        if (parts.size() < 3 && !url.host().isEmpty()) {
+            parts = (QStringList() << url.host()) + parts;
+        }
+        if (parts.size() >= 3) {
+            int book = parts[0].toInt();
+            int chapter = parts[1].toInt();
+            int verse = parts[2].toInt();
+
+            QMenu menu(this);
+            QAction *actCopy = menu.addAction(QString::fromUtf8("Копировать стих"));
+            QAction *actCompare = menu.addAction(QString::fromUtf8("Сравнить переводы"));
+            QAction *actComment = menu.addAction(QString::fromUtf8("Комментарии и толкования"));
+
+            QAction *chosen = menu.exec(QCursor::pos());
+            auto getRef = [this](int b, int c, int v) {
+                QString bname = m_module ? m_module->bookShortNameById(b) : QString();
+                if (bname.isEmpty() || bname == QString::number(b)) {
+                    bname = m_module ? m_module->bookNameById(b) : QString();
+                }
+                if (bname.isEmpty()) bname = QString::number(b);
+                return QStringLiteral("%1 %2:%3").arg(bname).arg(c).arg(v);
+            };
+
+            if (chosen == actCopy) {
+                QString text = m_module->getVerseText(book, chapter, verse);
+                QTextDocument doc;
+                doc.setHtml(text);
+                QApplication::clipboard()->setText(doc.toPlainText());
+            } else if (chosen == actCompare) {
+                QString refStr = getRef(book, chapter, verse);
+                QString html = QString::fromUtf8("<div class='ref-title'>Сравнение переводов: %1</div>")
+                                   .arg(refStr.toHtmlEscaped());
+                const QStringList roots = {
+                    QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/modules"),
+                    QCoreApplication::applicationDirPath() + QStringLiteral("/../share/bibleapp/modules"),
+                    QStringLiteral("/usr/share/bibleapp/modules")
+                };
+                int found = 0;
+                for (const QString &root : roots) {
+                    QDir dir(root);
+                    if (!dir.exists()) continue;
+                    for (const QString &folder : dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+                        Module mod(dir.absoluteFilePath(folder));
+                        if (!mod.isValid() || !mod.isBibleText()) continue;
+                        // Исключаем текущий модуль (Синодальный)
+                        if (m_module && mod.path() == m_module->path()) continue;
+
+                        int targetBook = mod.findBookIdMatching(m_module, book);
+                        if (targetBook <= 0) targetBook = book;
+
+                        QString t = mod.getVerseText(targetBook, chapter, verse);
+                        if (!t.isEmpty()) {
+                            QString mRef = QStringLiteral("%1 %2:%3").arg(mod.bookShortNameById(targetBook)).arg(chapter).arg(verse);
+                            html += QString::fromUtf8("<div style='margin-bottom:12px; padding-bottom:8px; border-bottom:1px solid #e8dcc8;'>"
+                                                      "<div style='color:#6a5a40; font-size:12px; margin-bottom:4px;'><b>%1</b> · %2</div>"
+                                                      "<div style='color:#1a120a; line-height:1.45;'>%3</div></div>")
+                                        .arg(mod.name().toHtmlEscaped(), mRef.toHtmlEscaped(), t);
+                            found++;
+                        }
+                    }
+                }
+                if (found == 0) {
+                    html += QString::fromUtf8("<p class='hint'>Другие переводы для этого стиха не найдены.</p>");
+                }
+                showWordInfo(html);
+            } else if (chosen == actComment) {
+                QString refStr = getRef(book, chapter, verse);
+                QString html = QString::fromUtf8("<div class='ref-title'>Комментарии и толкования: %1</div>")
+                                   .arg(refStr.toHtmlEscaped());
+                const QStringList roots = {
+                    QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/modules"),
+                    QCoreApplication::applicationDirPath() + QStringLiteral("/../share/bibleapp/modules"),
+                    QStringLiteral("/usr/share/bibleapp/modules")
+                };
+                int found = 0;
+                for (const QString &root : roots) {
+                    QDir dir(root);
+                    if (!dir.exists()) continue;
+                    for (const QString &folder : dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+                        Module mod(dir.absoluteFilePath(folder));
+                        if (!mod.isValid() || !mod.isCommentary()) continue;
+
+                        int targetBook = mod.findBookIdMatching(m_module, book);
+                        if (targetBook <= 0) targetBook = book;
+
+                        QString t = mod.getVerseText(targetBook, chapter, verse);
+                        if (t.isEmpty()) {
+                            // Пробуем общий комментарий на главу (стих 0)
+                            t = mod.getVerseText(targetBook, chapter, 0);
+                        }
+                        if (!t.isEmpty()) {
+                            html += QString::fromUtf8("<div style='margin-bottom:12px; padding-bottom:8px; border-bottom:1px solid #e8dcc8;'>"
+                                                      "<div style='color:#6a5a40; font-size:12px; margin-bottom:4px;'><b>%1</b></div>"
+                                                      "<div style='color:#1a120a; line-height:1.45;'>%2</div></div>")
+                                        .arg(mod.name().toHtmlEscaped(), t);
+                            found++;
+                        }
+                    }
+                }
+                if (found == 0) {
+                    html += QString::fromUtf8("<p class='hint'>Комментарии для этого стиха не найдены.</p>");
+                }
+                showWordInfo(html);
+            }
+        }
+        return;
+    }
+
     if (url.scheme() == QStringLiteral("v")) {
         // Клик по номеру стиха: параллели + Стронг
         QString path = url.path();
@@ -3205,6 +3354,24 @@ void BibleView::onAnchorClicked(const QUrl &url)
         }
         return;
     }
+
+    if (scheme == QLatin1String("s")) {
+        QString topic = url.path();
+        if (topic.isEmpty()) topic = url.host();
+        if (topic.isEmpty()) {
+            QString s = url.toString(QUrl::RemoveScheme);
+            if (s.startsWith(QLatin1Char(':'))) s = s.mid(1);
+            topic = s;
+        }
+        QString html = Module::lookupInDictionaries(topic);
+        if (html.isEmpty()) {
+            html = QString::fromUtf8("<i>Статья %1 не найдена в установленных словарях Стронга.</i>")
+                       .arg(topic.toHtmlEscaped());
+        }
+        showWordInfo(html);
+        return;
+    }
+
     if (scheme != QLatin1String("w"))
         return;
 
@@ -3237,16 +3404,11 @@ void BibleView::onAnchorClicked(const QUrl &url)
 
     QString html;
     if (!strong.isEmpty()) {
-        QString article = Module::lookupStrongArticle(strong);
-        if (!article.isEmpty()) {
-            html = article;
-        }
+        html = Module::lookupInDictionaries(strong);
     }
     if (html.isEmpty()) {
         if (meaning.isEmpty())
             meaning = Module::lookupGloss(word);
-        if (meaning.isEmpty() || meaning == QString::fromUtf8("—"))
-            meaning = Module::lookupStrongGloss(strong);
         if (meaning.isEmpty() || meaning == QString::fromUtf8("—"))
             meaning = QString::fromUtf8("перевод не найден");
 
@@ -3254,14 +3416,6 @@ void BibleView::onAnchorClicked(const QUrl &url)
         if (!strong.isEmpty())
             html = QString::fromUtf8("<b>%1</b> · ").arg(strong.toHtmlEscaped()) + html;
 
-        QString thayer = Module::lookupThayer(word);
-        if (!thayer.isEmpty()) {
-            QString shortT = thayer;
-            if (shortT.length() > 900)
-                shortT = shortT.left(900) + "...";
-            html += QString::fromUtf8("<br><span style='color:#333; font-size:12px;'><b>Thayer:</b> %1</span>")
-                        .arg(shortT.toHtmlEscaped());
-        }
     }
     showWordInfo(html);
 }
