@@ -476,6 +476,237 @@ static QString htmlAllTranslations(const QString &bookName, int chapter, int ver
 }
 
 
+/** Канонические имена книг Библии (1..66). */
+static const char *const kCanonicalBookNames[66] = {
+    "Бытие","Исход","Левит","Числа","Второзаконие",
+    "Иисус Навин","Судьи","Руфь","1 Царств","2 Царств",
+    "3 Царств","4 Царств","1 Паралипоменон","2 Паралипоменон","Ездра",
+    "Неемия","Есфирь","Иов","Псалтирь","Притчи",
+    "Екклесиаст","Песнь Песней","Исаия","Иеремия","Плач Иеремии",
+    "Иезекииль","Даниил","Осия","Иоиль","Амос",
+    "Авдий","Иона","Михей","Наум","Аввакум",
+    "Софония","Аггей","Захария","Малахия",
+    "От Матфея","От Марка","От Луки","От Иоанна","Деяния",
+    "Иакова","1-е Петра","2-е Петра","1-е Иоанна","2-е Иоанна",
+    "3-е Иоанна","Иуды","К Римлянам","1-е Коринфянам","2-е Коринфянам",
+    "К Галатам","К Ефесянам","К Филиппийцам","К Колоссянам",
+    "1-е Фессалоникийцам","2-е Фессалоникийцам","1-е Тимофею","2-е Тимофею",
+    "К Титу","К Филимону","К Евреям","Откровение"
+};
+
+static QString canonicalBookNameByNum(int num)
+{
+    if (num < 1 || num > 66)
+        return {};
+    return QString::fromUtf8(kCanonicalBookNames[num - 1]);
+}
+
+static int canonicalBookNumber(const QString &alias)
+{
+    const QString name = normalizeRuBookAlias(alias);
+    const QString want = name.toLower().simplified();
+    for (int i = 0; i < 66; ++i) {
+        if (QString::fromUtf8(kCanonicalBookNames[i]).toLower().simplified() == want)
+            return i + 1;
+    }
+    for (int i = 0; i < 66; ++i) {
+        const QString n = QString::fromUtf8(kCanonicalBookNames[i]);
+        if (booksMatch(n, name) || booksMatch(n, alias))
+            return i + 1;
+    }
+    return 0;
+}
+
+static bool parseBibleRefUrl(const QUrl &url, QString *bookOut, int *chOut, int *v1Out, int *v2Out)
+{
+    if (!bookOut || !chOut || !v1Out || !v2Out)
+        return false;
+    const QString scheme = url.scheme().toLower();
+    if (scheme != QLatin1String("synref") && scheme != QLatin1String("ref"))
+        return false;
+
+    QUrlQuery q(url);
+    if (q.hasQueryItem(QStringLiteral("c"))) {
+        *chOut = q.queryItemValue(QStringLiteral("c")).toInt();
+        *v1Out = q.queryItemValue(QStringLiteral("v")).toInt();
+        if (*v1Out <= 0)
+            *v1Out = 1;
+        *v2Out = q.hasQueryItem(QStringLiteral("v2"))
+                     ? q.queryItemValue(QStringLiteral("v2")).toInt()
+                     : *v1Out;
+        if (*v2Out < *v1Out)
+            *v2Out = *v1Out;
+        if (q.hasQueryItem(QStringLiteral("b")))
+            *bookOut = canonicalBookNameByNum(q.queryItemValue(QStringLiteral("b")).toInt());
+        if (bookOut->isEmpty() && q.hasQueryItem(QStringLiteral("n")))
+            *bookOut = QUrl::fromPercentEncoding(q.queryItemValue(QStringLiteral("n")).toUtf8());
+        return *chOut > 0 && !bookOut->isEmpty();
+    }
+
+    QStringList parts;
+    QString path = url.path();
+    if (path.startsWith(QLatin1Char('/')))
+        path = path.mid(1);
+    if (!path.isEmpty())
+        parts = path.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+    if (!url.host().isEmpty()
+        && url.host() != QLatin1String("x")
+        && url.host() != QLatin1String("verse")
+        && !url.host().contains(QLatin1Char('.'))) {
+        parts.prepend(url.host());
+    }
+    int i = 0;
+    if (!parts.isEmpty() && (parts.at(0) == QLatin1String("x") || parts.at(0) == QLatin1String("verse")))
+        ++i;
+    if (parts.size() - i < 3)
+        return false;
+    bool ok = false;
+    const int bn = parts.at(i).toInt(&ok);
+    if (ok && bn >= 1 && bn <= 66)
+        *bookOut = canonicalBookNameByNum(bn);
+    else
+        *bookOut = QUrl::fromPercentEncoding(parts.at(i).toUtf8()).trimmed();
+    *chOut = parts.at(i + 1).toInt();
+    *v1Out = parts.at(i + 2).toInt();
+    *v2Out = (parts.size() > i + 3) ? parts.at(i + 3).toInt() : *v1Out;
+    if (*v2Out < *v1Out)
+        *v2Out = *v1Out;
+    return !bookOut->isEmpty() && *chOut > 0 && *v1Out > 0;
+}
+
+static QString htmlSynodalOnly(const QString &bookName, int chapter, int verseFrom, int verseTo)
+{
+    if (verseTo < verseFrom)
+        verseTo = verseFrom;
+    if (bookName.trimmed().isEmpty() || chapter <= 0 || verseFrom <= 0)
+        return QString::fromUtf8("<p style='color:#666'>Некорректная ссылка.</p>");
+
+    const int canon = canonicalBookNumber(bookName);
+    const QString want = canon > 0 ? canonicalBookNameByNum(canon) : normalizeRuBookAlias(bookName);
+
+    // Только пользовательские модули (без вшитых). Ищем «синодальный» среди установленных.
+    QStringList roots;
+    roots << QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/modules");
+    // старые и альтернативные пути установки
+    roots << QDir::homePath() + QStringLiteral("/.local/share/ModulariuM/modules");
+    roots << QDir::homePath() + QStringLiteral("/.local/share/bibleapp/modules");
+    roots << QDir::homePath() + QStringLiteral("/.config/bibleapp/modules");
+    roots << QDir::homePath() + QStringLiteral("/.config/ModulariuM/modules");
+
+    QString bestPath;
+    int bestScore = -1;
+    QString anyBibleWithBook;
+
+    for (const QString &root : roots) {
+        QDir dir(root);
+        if (!dir.exists())
+            continue;
+        for (const QString &folder : dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+            const QString folderPath = dir.absoluteFilePath(folder);
+            Module mod(folderPath);
+            if (!mod.isValid() || !mod.isBibleText())
+                continue;
+
+            const QString n = mod.name().toLower();
+            int score = 0;
+            if (n.contains(QString::fromUtf8("синодальн")) || n.contains(QLatin1String("synodal")))
+                score += 100;
+            if (n.contains(QString::fromUtf8("рсп")) || n.contains(QLatin1String("rsp")))
+                score += 40;
+            if (n.contains(QString::fromUtf8("синод")))
+                score += 30;
+            if (folder.toLower().contains(QLatin1String("synodal"))
+                || folder.toLower().contains(QString::fromUtf8("синод")))
+                score += 20;
+            // полный канон предпочтительнее
+            if (mod.books().size() >= 66)
+                score += 15;
+            else if (mod.books().size() >= 39)
+                score += 5;
+            // стронг — запасной вариант
+            if (n.contains(QLatin1String("strong")) || n.contains(QString::fromUtf8("стронг")))
+                score -= 25;
+
+            // есть ли нужная книга
+            bool hasBook = false;
+            for (const auto &bi : mod.books()) {
+                if (booksMatch(bi.fullName, want) || booksMatch(bi.shortName, want)) {
+                    hasBook = true;
+                    break;
+                }
+            }
+            if (!hasBook)
+                continue;
+
+            if (anyBibleWithBook.isEmpty())
+                anyBibleWithBook = folderPath;
+
+            if (score > bestScore) {
+                bestScore = score;
+                bestPath = folderPath;
+            }
+        }
+    }
+    // если по имени «синодальный» не нашли — берём любой библейский модуль с этой книгой
+    if (bestPath.isEmpty())
+        bestPath = anyBibleWithBook;
+    if (bestPath.isEmpty())
+        return QString::fromUtf8(
+            "<p style='color:#666'>Не найден установленный модуль с этой книгой. "
+            "Добавьте синодальный (или другой) перевод через «Моя библиотека».</p>");
+
+    Module mod(bestPath);
+    if (!mod.isValid())
+        return QString::fromUtf8("<p style='color:#666'>Не удалось открыть синодальный модуль.</p>");
+
+    int bookId = -1;
+    QString resolvedName = want;
+    for (const auto &bi : mod.books()) {
+        if (booksMatch(bi.fullName, want) || booksMatch(bi.shortName, want)) {
+            bookId = bi.id;
+            resolvedName = !bi.fullName.isEmpty() ? bi.fullName : bi.shortName;
+            break;
+        }
+    }
+    if (bookId < 0) {
+        return QString::fromUtf8(
+            "<p style='color:#666'>В синодальном переводе не найдена книга «%1».</p>")
+            .arg(want.toHtmlEscaped());
+    }
+
+    QString body;
+    for (int v = verseFrom; v <= verseTo; ++v) {
+        QString vt = mod.getVerseText(bookId, chapter, v);
+        if (vt.trimmed().isEmpty()) continue;
+        vt = clipToSingleVerse(vt, v);
+        vt.replace(QRegularExpression(QStringLiteral("<br\\s*/?>"), QRegularExpression::CaseInsensitiveOption), QStringLiteral(" "));
+        vt.replace(QRegularExpression(QStringLiteral("<a\\b[^>]*>"), QRegularExpression::CaseInsensitiveOption), QString());
+        vt.replace(QStringLiteral("</a>"), QString());
+        body += QStringLiteral(
+            "<div style='margin:0.35em 0; line-height:1.55'>"
+            "<sup style='color:#8a5a2b;font-weight:700'>%1</sup> %2</div>")
+                    .arg(v).arg(vt);
+    }
+    if (body.isEmpty()) {
+        return QString::fromUtf8(
+            "<p style='color:#666'>Стих %1 %2:%3 в синодальном переводе не найден.</p>")
+            .arg(resolvedName.toHtmlEscaped()).arg(chapter).arg(verseFrom);
+    }
+
+    QString refLabel = resolvedName;
+    if (verseFrom == verseTo)
+        refLabel += QStringLiteral(" %1:%2").arg(chapter).arg(verseFrom);
+    else
+        refLabel += QStringLiteral(" %1:%2–%3").arg(chapter).arg(verseFrom).arg(verseTo);
+
+    return QStringLiteral(
+               "<div style='font-size:1.1em; font-weight:700; color:#2c1810; margin-bottom:0.45em'>%1</div>"
+               "<div style='color:#6a5a40; font-size:12px; margin:0 0 0.6em 0'>%2</div>"
+               "<div style='padding:0.65em 0.8em; background:#fff8e8; border:1px solid #e0d0b0; "
+               "border-radius:8px; color:#1a120a'>%3</div>")
+        .arg(refLabel.toHtmlEscaped(), mod.name().toHtmlEscaped(), body);
+}
+
 /** Делает кликабельными полные ссылки: «2 Цар 22:16», «Иов 37:10», «Исх 3:2-6; 13:21-22». */
 static QString linkifyBibleRefs(const QString &html)
 {
@@ -512,11 +743,17 @@ static QString linkifyBibleRefs(const QString &html)
         QRegularExpression::UseUnicodePropertiesOption);
 
     auto makeLink = [](const QString &book, int ch, int v1, int v2, const QString &visible) -> QString {
-        const QString href = QStringLiteral("ref://%1/%2/%3/%4")
-                                 .arg(QString::fromUtf8(QUrl::toPercentEncoding(book)))
-                                 .arg(ch)
-                                 .arg(v1)
-                                 .arg(v2 > 0 ? v2 : v1);
+        const int bn = canonicalBookNumber(book);
+        const int vv2 = v2 > 0 ? v2 : v1;
+        QString href;
+        if (bn > 0) {
+            href = QStringLiteral("synref://verse?b=%1&c=%2&v=%3&v2=%4")
+                       .arg(bn).arg(ch).arg(v1).arg(vv2);
+        } else {
+            href = QStringLiteral("synref://verse?n=%1&c=%2&v=%3&v2=%4")
+                       .arg(QString::fromUtf8(QUrl::toPercentEncoding(book)))
+                       .arg(ch).arg(v1).arg(vv2);
+        }
         return QStringLiteral(
                    "<a href=\"%1\" style=\"color:#6b3a1a; font-weight:600; text-decoration:underline;\" "
                    "title=\"Открыть в синодальном переводе\">%2</a>")
@@ -620,6 +857,73 @@ static QString linkifyBibleRefs(const QString &html)
     return result;
 }
 
+
+/** Делает кликабельными номера Стронга: G1247, (G5319), H7225. */
+static QString linkifyStrongNums(const QString &html)
+{
+    // максимально простой шаблон: G/H + 1–5 цифр
+    static const QRegularExpression re(
+        QStringLiteral(R"(([GHgh])\s*([0-9]{1,5})([a-zA-Z])?)"),
+        QRegularExpression::UseUnicodePropertiesOption);
+
+    QString out;
+    int pos = 0;
+    auto it = re.globalMatch(html);
+    while (it.hasNext()) {
+        const auto m = it.next();
+        const int from = int(m.capturedStart());
+        const int to = int(m.capturedEnd());
+        if (from < pos)
+            continue;
+
+        // не трогать атрибуты тегов и уже готовые ссылки
+        const int lastLt = html.lastIndexOf(QLatin1Char('<'), from);
+        const int lastGt = html.lastIndexOf(QLatin1Char('>'), from);
+        if (lastLt > lastGt)
+            continue;
+        const QString before = html.mid(qMax(0, from - 64), 64);
+        if (before.contains(QLatin1String("href=")) || before.contains(QLatin1String("strong.local")))
+            continue;
+
+        // не матчить куски внутри слов латиницы (редко)
+        if (from > 0) {
+            const QChar prev = html.at(from - 1);
+            if (prev.isLetter() && prev.unicode() < 0x80)
+                continue;
+        }
+
+        out += html.mid(pos, from - pos);
+        const QString letter = m.captured(1).toUpper();
+        const QString digits = m.captured(2);
+        const QString suffix = m.captured(3);
+        const QString num = letter + digits + suffix;
+        // Захватить соседние скобки в видимую ссылку
+        int visFrom = from;
+        int visTo = to;
+        if (visFrom > 0 && (html.at(visFrom - 1) == QLatin1Char('(')
+                            || html.at(visFrom - 1) == QChar(0xFF08))) {
+            --visFrom;
+        }
+        if (visTo < html.size() && (html.at(visTo) == QLatin1Char(')')
+                                    || html.at(visTo) == QChar(0xFF09))) {
+            ++visTo;
+        }
+        const QString visible = html.mid(visFrom, visTo - visFrom);
+        // http-ссылка — QTextBrowser гарантированно шлёт anchorClicked
+        const QString href = QStringLiteral("http://strong.local/%1").arg(num);
+        out += QStringLiteral(
+                   "<a href=\"%1\" style=\"color:#8B0000;font-weight:700;"
+                   "text-decoration:underline;cursor:pointer;\">%2</a>")
+                   .arg(href.toHtmlEscaped(), visible.toHtmlEscaped());
+        pos = visTo;
+        // если скобки захватили, pos уже visTo; иначе to
+        if (pos < to)
+            pos = to;
+    }
+    out += html.mid(pos);
+    return out;
+}
+
 class WordInfoWindow : public QMainWindow
 {
 public:
@@ -658,6 +962,7 @@ public:
         m_browser->setOpenLinks(false);
         m_browser->setOpenExternalLinks(false);
         m_browser->setReadOnly(true);
+        m_browser->setTextInteractionFlags(Qt::TextBrowserInteraction);
         lay->addWidget(m_browser, 1);
         setCentralWidget(central);
 
@@ -708,12 +1013,59 @@ public:
     void onPopupAnchorClicked(const QUrl &url)
     {
         const QString scheme = url.scheme().toLower();
-        if (scheme == QLatin1String("ref")
-            || url.toString().startsWith(QLatin1String("ref:"), Qt::CaseInsensitive)) {
-            // Ссылки на стихи → в основное окно (синодальный), через внешний обработчик
-            if (m_externalAnchorHandler)
-                m_externalAnchorHandler(url);
+        if (scheme == QLatin1String("ref") || scheme == QLatin1String("synref")
+            || url.toString().startsWith(QLatin1String("ref:"), Qt::CaseInsensitive)
+            || url.toString().startsWith(QLatin1String("synref:"), Qt::CaseInsensitive)) {
+            QString book;
+            int ch = 0, v1 = 0, v2 = 0;
+            if (parseBibleRefUrl(url, &book, &ch, &v1, &v2)) {
+                const QString title = QString::fromUtf8("Синодальный — %1 %2:%3")
+                                          .arg(book).arg(ch).arg(v1);
+                navigateTo(title, htmlSynodalOnly(book, ch, v1, v2));
+            }
             return;
+        }
+        // Номера Стронга: http://strong.local/G5319, #strong-G5319, strong:, w://
+        {
+            QString strong;
+            const QString host = url.host().toLower();
+            if (host == QLatin1String("strong.local") || host == QLatin1String("strong")) {
+                strong = url.path();
+                if (strong.startsWith(QLatin1Char('/')))
+                    strong = strong.mid(1);
+            } else {
+                const QString frag = url.fragment();
+                if (frag.startsWith(QLatin1String("strong-"), Qt::CaseInsensitive))
+                    strong = frag.mid(7);
+                else if (scheme == QLatin1String("strong")) {
+                    strong = url.path().isEmpty() ? url.toString().section(QLatin1Char(':'), 1)
+                                                  : url.path();
+                    if (strong.startsWith(QLatin1Char('/')))
+                        strong = strong.mid(1);
+                } else if (scheme == QLatin1String("w")) {
+                    QUrlQuery q(url);
+                    strong = QUrl::fromPercentEncoding(q.queryItemValue(QStringLiteral("s")).toUtf8());
+                }
+            }
+            strong = strong.trimmed();
+            if (strong.startsWith(QLatin1String("strong-"), Qt::CaseInsensitive))
+                strong = strong.mid(7);
+            if (!strong.isEmpty()) {
+                QChar c0 = strong[0].toUpper();
+                if (c0 == QLatin1Char('G') || c0 == QLatin1Char('H') || c0.isDigit()) {
+                    if (c0.isDigit())
+                        strong.prepend(QLatin1Char('G'));
+                    QString article = Module::lookupStrongArticle(strong);
+                    if (article.isEmpty()) {
+                        article = QString::fromUtf8(
+                            "<p style='color:#666'>Статья Стронга <b>%1</b> не найдена.<br>"
+                            "Установите модуль словаря Стронга через «Моя библиотека».</p>")
+                            .arg(strong.toHtmlEscaped());
+                    }
+                    navigateTo(QString::fromUtf8("Стронг %1").arg(strong.toUpper()), article);
+                    return;
+                }
+            }
         }
         if (m_externalAnchorHandler) {
             // Клик из окна справки — следующие showWordInfo идут в navigateTo, не сбрасывают «Назад»
@@ -770,7 +1122,9 @@ private:
             return;
         setWindowTitle(m_currentTitle.isEmpty() ? QString::fromUtf8("Справка") : m_currentTitle);
         applyPaperStyle();
-        m_browser->setHtml(wrapHtml(m_currentHtml));
+        // Всегда подсвечиваем Стронга в текущем HTML (на случай «сырого» текста модуля)
+        const QString linked = linkifyStrongNums(linkifyBibleRefs(m_currentHtml));
+        m_browser->setHtml(wrapHtml(linked));
         if (m_backBtn)
             m_backBtn->setEnabled(!m_history.isEmpty());
         if (!isVisible())
@@ -2541,7 +2895,7 @@ void BibleView::showVerseMenu(int book, int chapter, int verse)
                     QString txt = mod.getVerseText(bookId, chapter, verse);
                     if (txt.trimmed().isEmpty())
                         continue;
-                    txt = linkifyBibleRefs(txt);
+                    txt = linkifyStrongNums(linkifyBibleRefs(txt));
                     ++found;
                     body += QStringLiteral(
                         "<div style='margin:0 0 1em 0; padding:0.6em 0.75em; "
@@ -2611,23 +2965,55 @@ void BibleView::onAnchorClicked(const QUrl &url)
         }
     }
 
-    // Ссылки на стихи → открыть в синодальном переводе главного окна
-    if (url.scheme().toLower() == QLatin1String("ref")
-        || url.toString().startsWith(QLatin1String("ref:"), Qt::CaseInsensitive)) {
-        QString s = url.toString();
-        const int schemePos = s.indexOf(QLatin1String("://"));
-        QString rest = schemePos >= 0 ? s.mid(schemePos + 3) : s;
-        if (rest.startsWith(QLatin1String("ref:"), Qt::CaseInsensitive))
-            rest = rest.mid(4);
-        const QStringList parts = rest.split(QLatin1Char('/'), Qt::SkipEmptyParts);
-        if (parts.size() >= 3) {
-            const QString book = QUrl::fromPercentEncoding(parts.at(0).toUtf8());
-            const int ch = parts.at(1).toInt();
-            const int v1 = parts.at(2).toInt();
-            if (ch > 0 && v1 > 0)
-                emit requestOpenReference(book, ch, v1);
+    // Номера Стронга: http://strong.local/G5319
+    {
+        QString strong;
+        const QString host = url.host().toLower();
+        if (host == QLatin1String("strong.local") || host == QLatin1String("strong")) {
+            strong = url.path();
+            if (strong.startsWith(QLatin1Char('/')))
+                strong = strong.mid(1);
+        } else {
+            const QString frag = url.fragment();
+            if (frag.startsWith(QLatin1String("strong-"), Qt::CaseInsensitive))
+                strong = frag.mid(7);
+            else if (url.scheme().toLower() == QLatin1String("strong")) {
+                strong = url.path();
+                if (strong.startsWith(QLatin1Char('/')))
+                    strong = strong.mid(1);
+            }
         }
-        return;
+        strong = strong.trimmed();
+        if (!strong.isEmpty()) {
+            QChar c0 = strong[0].toUpper();
+            if (c0 == QLatin1Char('G') || c0 == QLatin1Char('H') || c0.isDigit()) {
+                if (c0.isDigit())
+                    strong.prepend(QLatin1Char('G'));
+                QString article = Module::lookupStrongArticle(strong);
+                if (article.isEmpty()) {
+                    article = QString::fromUtf8(
+                        "<p style='color:#666'>Статья Стронга <b>%1</b> не найдена.<br>"
+                        "Установите модуль словаря Стронга через «Моя библиотека».</p>")
+                        .arg(strong.toHtmlEscaped());
+                }
+                showWordInfo(article);
+                return;
+            }
+        }
+    }
+
+    // Ссылки на стихи → только синодальный во всплывающем окне
+    {
+        const QString sch = url.scheme().toLower();
+        if (sch == QLatin1String("ref") || sch == QLatin1String("synref")
+            || url.toString().startsWith(QLatin1String("ref:"), Qt::CaseInsensitive)
+            || url.toString().startsWith(QLatin1String("synref:"), Qt::CaseInsensitive)) {
+            QString book;
+            int ch = 0, v1 = 0, v2 = 0;
+            if (parseBibleRefUrl(url, &book, &ch, &v1, &v2))
+                showWordInfo(htmlSynodalOnly(book, ch, v1, v2));
+            return;
+        }
     }
 
     // Сноски: note://1  note://t
@@ -2686,31 +3072,24 @@ void BibleView::onAnchorClicked(const QUrl &url)
                          QLatin1String("style='color:#333;font-weight:600'"));
             html.replace(QLatin1String("class=\"casrc\""),
                          QLatin1String("style='color:#333;font-weight:600'"));
-            html = linkifyBibleRefs(html);
+            html = linkifyStrongNums(linkifyBibleRefs(html));
             showWordInfo(html);
             return;
         }
     }
 
-    // Ссылки на стихи из сносок: ref://Книга/глава/стихОт/стихДо
-    if (url.scheme().toLower() == QLatin1String("ref")) {
-        QString path = url.path();
-        if (path.startsWith(QLatin1Char('/')))
-            path = path.mid(1);
-        // host может быть именем книги (ref://Кол/1/15/17)
-        QStringList parts;
-        if (!url.host().isEmpty())
-            parts << url.host();
-        parts += path.split(QLatin1Char('/'), Qt::SkipEmptyParts);
-        if (parts.size() >= 3) {
-            QString book = QUrl::fromPercentEncoding(parts[0].toUtf8());
-            const int ch = parts[1].toInt();
-            const int v1 = parts[2].toInt();
-            const int v2 = parts.size() >= 4 ? parts[3].toInt() : v1;
-            if (ch > 0 && v1 > 0)
-                showWordInfo(htmlAllTranslations(book, ch, v1, v2 > 0 ? v2 : v1));
+    // Ссылки на стихи → только синодальный во всплывающем окне
+    {
+        const QString sch = url.scheme().toLower();
+        if (sch == QLatin1String("ref") || sch == QLatin1String("synref")
+            || url.toString().startsWith(QLatin1String("ref:"), Qt::CaseInsensitive)
+            || url.toString().startsWith(QLatin1String("synref:"), Qt::CaseInsensitive)) {
+            QString book;
+            int ch = 0, v1 = 0, v2 = 0;
+            if (parseBibleRefUrl(url, &book, &ch, &v1, &v2))
+                showWordInfo(htmlSynodalOnly(book, ch, v1, v2));
+            return;
         }
-        return;
     }
 
     // Ссылки симфонии/MyBible: mbible:book/chapter/verse  или  B:book chapter:verse
@@ -2779,7 +3158,7 @@ void BibleView::onAnchorClicked(const QUrl &url)
             const QString ref = QStringLiteral("%1 %2:%3").arg(bookName).arg(chapter).arg(verse);
 
             // Пытаемся взять текст стиха из установленного синодального/библейского модуля
-            showWordInfo(htmlAllTranslations(bookName, chapter, verse, verse));
+            showWordInfo(htmlSynodalOnly(bookName, chapter, verse, verse));
         }
         return;
     }

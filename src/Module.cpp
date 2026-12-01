@@ -313,12 +313,19 @@ bool Module::isDictionary() const
     if (!m_valid)
         return false;
     const QString t = m_type.toLower().trimmed();
+    const QString n = m_name.toLower();
     return t.contains(QLatin1String("dict"))
         || t.contains(QLatin1String("lexicon"))
         || t.contains(QString::fromUtf8("слов"))
         || t.contains(QLatin1String("concord"))
         || t.contains(QString::fromUtf8("симфон"))
-        || t.contains(QString::fromUtf8("справ"));
+        || t.contains(QString::fromUtf8("справ"))
+        || t.contains(QLatin1String("strong"))
+        || n.contains(QLatin1String("strong"))
+        || n.contains(QString::fromUtf8("стронг"))
+        || n.contains(QString::fromUtf8("дворецк"))
+        || n.contains(QLatin1String("lexicon"))
+        || n.contains(QString::fromUtf8("лексикон"));
 }
 
 bool Module::isCommentary() const
@@ -1192,6 +1199,10 @@ QString Module::getChapterText(int book, int chapter, const QString &highlightQu
         || m_type.toLower().contains(QLatin1String("footnote"))
         || m_type.toLower().contains(QString::fromUtf8("сноск"))
         || m_type.toLower().contains(QLatin1String("apparatus"));
+    // Лупа (меню стиха) — только в синодальных переводах
+    const QString nameLow = m_name.toLower();
+    const bool showVerseMenu = nameLow.contains(QString::fromUtf8("синодальн"))
+        || nameLow.contains(QLatin1String("synodal"));
 
     while (query.next()) {
         const int v = query.value(0).toInt();
@@ -1338,15 +1349,19 @@ QString Module::getChapterText(int book, int chapter, const QString &highlightQu
         if (hasOrigCol) {
             const QString orig = query.value(2).toString();
             if (!orig.isEmpty()) {
-                const QString numberHtml = QString(
+                QString numberHtml = QString(
                     "<a name='v%1'></a>"
                     "<a href='v://%2/%3/%1' style='color:#8a5a2b; text-decoration:none;' "
                     "title='Параллельные места'>"
-                    "<sup style='font-weight:700; font-size:0.75em;'>%1</sup></a>"
-                    "<a href='verseact:%2:%3:%1' style='color:#d4891a;text-decoration:none;"
-                    "font-size:1.1em;margin-left:4px;vertical-align:middle;opacity:0.95;' "
-                    "title='Действия со стихом'>🔍</a>&nbsp;")
+                    "<sup style='font-weight:700; font-size:0.75em;'>%1</sup></a>")
                     .arg(v).arg(book).arg(chapter);
+                if (showVerseMenu) {
+                    numberHtml += QString(
+                        "<a href='verseact:%2:%3:%1' style='color:#d4891a;text-decoration:none;"
+                        "font-size:1.1em;margin-left:4px;vertical-align:middle;opacity:0.95;' "
+                        "title='Действия со стихом'>🔍</a>&nbsp;")
+                        .arg(v).arg(book).arg(chapter);
+                }
                 result += QString(
                     "<div style='margin:6px 0 8px 0; padding-bottom:6px; "
                     "border-bottom:1px solid #e8dcc8;' id='v%1'>"
@@ -1366,25 +1381,24 @@ QString Module::getChapterText(int book, int chapter, const QString &highlightQu
         static const QRegularExpression reHasOwnNum(
             QStringLiteral(R"(^\s*(?:<[^>]+>\s*)*\d{1,3}[a-zA-Zа-яА-ЯёЁ]?(?:\s*[-–—]\s*\d{1,3}[a-zA-Zа-яА-ЯёЁ]?)?)"));
         const bool textHasNum = reHasOwnNum.match(text).hasMatch();
+        const QString menuIcon = showVerseMenu
+            ? QString(
+                  "<a href='verseact:%2:%3:%1' style='color:#d4891a;text-decoration:none;"
+                  "font-size:1.1em;margin-left:4px;vertical-align:middle;opacity:0.95;' "
+                  "title='Действия со стихом'>🔍</a>&nbsp;")
+                  .arg(v).arg(book).arg(chapter)
+            : QString();
         if (isCommentary) {
             numberHtml = QStringLiteral("<a name='v%1'></a>").arg(v);
         } else if (textHasNum) {
-            numberHtml = QString(
-                "<a name='v%1'></a>"
-                "<a href='verseact:%2:%3:%1' style='color:#d4891a;text-decoration:none;"
-                "font-size:1.1em;margin-left:4px;vertical-align:middle;opacity:0.95;' "
-                "title='Действия со стихом'>🔍</a>&nbsp;")
-                .arg(v).arg(book).arg(chapter);
+            numberHtml = QStringLiteral("<a name='v%1'></a>").arg(v) + menuIcon;
         } else {
             numberHtml = QString(
                 "<a name='v%1'></a>"
                 "<a href='v://%2/%3/%1' style='color:#8a5a2b; text-decoration:none;' "
                 "title='Параллельные места'>"
-                "<sup style='font-weight:700; font-size:0.75em;'>%1</sup></a>"
-                "<a href='verseact:%2:%3:%1' style='color:#d4891a;text-decoration:none;"
-                "font-size:1.1em;margin-left:4px;vertical-align:middle;opacity:0.95;' "
-                "title='Действия со стихом'>🔍</a>&nbsp;")
-                .arg(v).arg(book).arg(chapter);
+                "<sup style='font-weight:700; font-size:0.75em;'>%1</sup></a>")
+                .arg(v).arg(book).arg(chapter) + menuIcon;
         }
 
         result += QString(
@@ -1785,17 +1799,82 @@ static QSqlDatabase &strongsDb()
     if (!tried) {
         tried = true;
         QStringList candidates;
-        candidates << "/usr/share/bibleapp/strongs_full.sqlite";
-        candidates << QCoreApplication::applicationDirPath() + "/../share/bibleapp/strongs_full.sqlite";
+        const QString appData = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+        candidates << appData + "/strongs_full.sqlite";
+        candidates << appData + "/modules/strongs_full.sqlite";
+        candidates << QDir::homePath() + "/.local/share/ModulariuM/strongs_full.sqlite";
+        candidates << QDir::homePath() + "/.local/share/bibleapp/strongs_full.sqlite";
+        candidates << QDir::homePath() + "/.local/share/ModulariuM/modules/strongs_full.sqlite";
+        candidates << QDir::homePath() + "/.local/share/bibleapp/modules/strongs_full.sqlite";
         candidates << QCoreApplication::applicationDirPath() + "/strongs_full.sqlite";
-        candidates << QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/strongs_full.sqlite";
-        // fallback: старый греческий лексикон
+        candidates << QCoreApplication::applicationDirPath() + "/../share/bibleapp/strongs_full.sqlite";
+        candidates << "/usr/share/bibleapp/strongs_full.sqlite";
         candidates << "/usr/share/bibleapp/greek_lexicon.sqlite";
+
+        // Модули пользователя: ищем data.sqlite / *.SQLite3 с таблицей strongs
+        QStringList modRoots;
+        modRoots << appData + "/modules";
+        modRoots << QDir::homePath() + "/.local/share/ModulariuM/modules";
+        modRoots << QDir::homePath() + "/.local/share/bibleapp/modules";
+        for (const QString &root : modRoots) {
+            QDir dir(root);
+            if (!dir.exists())
+                continue;
+            for (const QString &folder : dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+                const QString base = dir.absoluteFilePath(folder);
+                const QString low = folder.toLower();
+                const bool nameHint = low.contains(QLatin1String("strong"))
+                    || low.contains(QString::fromUtf8("стронг"))
+                    || low.contains(QLatin1String("lexicon"))
+                    || low.contains(QString::fromUtf8("лексикон"));
+                QStringList files;
+                files << base + "/data.sqlite";
+                files << base + "/module.sqlite";
+                QDir bd(base);
+                for (const QFileInfo &fi : bd.entryInfoList(
+                         QStringList() << "*.sqlite" << "*.SQLite3" << "*.sqlite3",
+                         QDir::Files)) {
+                    files << fi.absoluteFilePath();
+                }
+                for (const QString &f : files) {
+                    if (!QFile::exists(f))
+                        continue;
+                    // сначала файлы с «strong» в имени папки
+                    if (nameHint)
+                        candidates.prepend(f);
+                    else
+                        candidates << f;
+                }
+            }
+        }
+
         QString path;
         for (const QString &p : candidates) {
-            if (QFile::exists(p)) { path = p; break; }
+            if (!QFile::exists(p) || !QSqlDatabase::isDriverAvailable("QSQLITE"))
+                continue;
+            // проверяем наличие таблицы strongs
+            const QString probe = QStringLiteral("strongs_probe_%1")
+                                      .arg(qHash(p));
+            {
+                QSqlDatabase tdb = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), probe);
+                tdb.setDatabaseName(p);
+                tdb.setConnectOptions(QStringLiteral("QSQLITE_OPEN_READONLY"));
+                if (tdb.open()) {
+                    QSqlQuery q(tdb);
+                    if (q.exec(QStringLiteral(
+                            "SELECT name FROM sqlite_master WHERE type='table' AND name='strongs' LIMIT 1"))
+                        && q.next()) {
+                        path = p;
+                        tdb.close();
+                        QSqlDatabase::removeDatabase(probe);
+                        break;
+                    }
+                    tdb.close();
+                }
+                QSqlDatabase::removeDatabase(probe);
+            }
         }
-        if (path.isEmpty() || !QSqlDatabase::isDriverAvailable("QSQLITE"))
+        if (path.isEmpty())
             return db;
         if (QSqlDatabase::contains(conn))
             db = QSqlDatabase::database(conn);
@@ -2303,20 +2382,9 @@ QString Module::lookupStrongGloss(const QString &strongNum)
 
 QString Module::lookupStrongArticle(const QString &strongNum)
 {
-    QSqlDatabase &db = strongsDb();
-    if (!db.isOpen()) return {};
     QString full = normalizeStrongNum(strongNum);
-    QSqlQuery q(db);
-    q.prepare("SELECT num, lemma, gloss_en, gloss_ru, def_en, deriv FROM strongs WHERE num = ? LIMIT 1");
-    q.addBindValue(full);
-    if (!(q.exec() && q.next()))
+    if (full.isEmpty())
         return {};
-
-    QString num = q.value(0).toString();
-    QString lemma = q.value(1).toString();
-    QString en = q.value(2).toString();
-    QString ru = q.value(3).toString();
-    // def_en / deriv — английские, пользователю не показываем
 
     auto hasCyrillic = [](const QString &s) {
         for (QChar ch : s) {
@@ -2327,65 +2395,236 @@ QString Module::lookupStrongArticle(const QString &strongNum)
         return false;
     };
 
-    // Из русской статьи: первая строка часто лемма (греч./евр.), остальное — перевод
-    QString lemmaRu;
-    QString bodyRu = ru.trimmed();
-    if (!bodyRu.isEmpty()) {
-        const QStringList lines = bodyRu.split(QChar('\n'), Qt::SkipEmptyParts);
-        if (!lines.isEmpty()) {
-            const QString first = lines.first().trimmed();
-            bool firstIsLemma = false;
-            for (QChar ch : first) {
-                const uint u = ch.unicode();
-                if ((u >= 0x0370 && u <= 0x03FF) || (u >= 0x1F00 && u <= 0x1FFF)
-                    || (u >= 0x0590 && u <= 0x05FF)) {
-                    firstIsLemma = true;
-                    break;
+    auto formatFromStrongsTable = [&](QSqlQuery &q) -> QString {
+        QString num = q.value(0).toString();
+        QString lemma = q.value(1).toString();
+        QString en = q.value(2).toString();
+        QString ru = q.value(3).toString();
+        QString lemmaRu;
+        QString bodyRu = ru.trimmed();
+        if (!bodyRu.isEmpty()) {
+            const QStringList lines = bodyRu.split(QChar('\n'), Qt::SkipEmptyParts);
+            if (!lines.isEmpty()) {
+                const QString first = lines.first().trimmed();
+                bool firstIsLemma = false;
+                for (QChar ch : first) {
+                    const uint u = ch.unicode();
+                    if ((u >= 0x0370 && u <= 0x03FF) || (u >= 0x1F00 && u <= 0x1FFF)
+                        || (u >= 0x0590 && u <= 0x05FF)) {
+                        firstIsLemma = true;
+                        break;
+                    }
+                }
+                if (firstIsLemma && !hasCyrillic(first)) {
+                    lemmaRu = first;
+                    bodyRu = QStringList(lines.mid(1)).join(QStringLiteral("\n")).trimmed();
                 }
             }
-            // если первая строка — только оригинал (мало кириллицы)
-            if (firstIsLemma && !hasCyrillic(first)) {
-                lemmaRu = first;
-                QStringList rest = lines.mid(1);
-                bodyRu = rest.join(QStringLiteral("\n")).trimmed();
+        }
+        QString html;
+        html += QString::fromUtf8("<div style='line-height:1.45'>");
+        html += QString::fromUtf8("<div style='margin-bottom:6px;'>"
+                                  "<b style='font-size:15px; color:#6b2c0d;'>%1</b>")
+                    .arg(num.toHtmlEscaped());
+        if (!lemmaRu.isEmpty())
+            html += QString::fromUtf8(" · <span style='font-size:16px;'>%1</span>")
+                        .arg(lemmaRu.toHtmlEscaped());
+        else if (!lemma.isEmpty())
+            html += QString::fromUtf8(" · <span style='font-size:16px;'>%1</span>")
+                        .arg(lemma.toHtmlEscaped());
+        html += QStringLiteral("</div>");
+        if (!bodyRu.isEmpty() && hasCyrillic(bodyRu)) {
+            QString pretty = bodyRu.toHtmlEscaped();
+            pretty.replace(QStringLiteral("\n"), QStringLiteral("<br>"));
+            html += QString::fromUtf8("<div style='font-size:14px; color:#1a120a;'>%1</div>")
+                        .arg(pretty);
+        } else if (hasCyrillic(ru)) {
+            QString pretty = ru.trimmed().toHtmlEscaped();
+            pretty.replace(QStringLiteral("\n"), QStringLiteral("<br>"));
+            html += QString::fromUtf8("<div style='font-size:14px;'>%1</div>").arg(pretty);
+        } else {
+            QString fallback = !en.isEmpty() ? en : lemma;
+            if (!fallback.isEmpty()) {
+                html += QString::fromUtf8(
+                    "<div style='color:#666; font-size:13px;'>%1</div>")
+                            .arg(fallback.toHtmlEscaped());
+            }
+        }
+        html += QString::fromUtf8("</div>");
+        return html;
+    };
+
+    // 1) Встроенная/локальная таблица strongs
+    {
+        QSqlDatabase &db = strongsDb();
+        if (db.isOpen()) {
+            QSqlQuery q(db);
+            q.prepare(QStringLiteral(
+                "SELECT num, lemma, gloss_en, gloss_ru, def_en, deriv FROM strongs WHERE num = ? LIMIT 1"));
+            q.addBindValue(full);
+            if (q.exec() && q.next()) {
+                QString html = formatFromStrongsTable(q);
+                if (!html.isEmpty())
+                    return html;
+            }
+            // без префикса
+            if (full.size() > 1) {
+                q.prepare(QStringLiteral(
+                    "SELECT num, lemma, gloss_en, gloss_ru, def_en, deriv FROM strongs WHERE num = ? LIMIT 1"));
+                q.addBindValue(full.mid(1));
+                if (q.exec() && q.next())
+                    return formatFromStrongsTable(q);
             }
         }
     }
 
-    QString html;
-    html += QString::fromUtf8("<div style='line-height:1.45'>");
-    html += QString::fromUtf8("<div style='margin-bottom:6px;'>"
-                              "<b style='font-size:15px; color:#6b2c0d;'>%1</b>")
-                .arg(num.toHtmlEscaped());
-    if (!lemmaRu.isEmpty())
-        html += QString::fromUtf8(" · <span style='font-size:16px;'>%1</span>")
-                    .arg(lemmaRu.toHtmlEscaped());
-    html += QStringLiteral("</div>");
+    // 2) Установленные модули-словари (Стронг, Дворецкий и т.д.)
+    QStringList roots;
+    roots << QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/modules");
+    roots << QDir::homePath() + QStringLiteral("/.local/share/ModulariuM/modules");
+    roots << QDir::homePath() + QStringLiteral("/.local/share/bibleapp/modules");
+    roots << QDir::homePath() + QStringLiteral("/.config/bibleapp/modules");
+    roots << QDir::homePath() + QStringLiteral("/.config/ModulariuM/modules");
 
-    if (!bodyRu.isEmpty() && hasCyrillic(bodyRu)) {
-        QString pretty = bodyRu.toHtmlEscaped();
-        pretty.replace(QStringLiteral("\n"), QStringLiteral("<br>"));
-        html += QString::fromUtf8("<div style='font-size:14px; color:#1a120a;'>%1</div>")
-                    .arg(pretty);
-    } else if (hasCyrillic(ru)) {
-        QString pretty = ru.trimmed().toHtmlEscaped();
-        pretty.replace(QStringLiteral("\n"), QStringLiteral("<br>"));
-        html += QString::fromUtf8("<div style='font-size:14px;'>%1</div>").arg(pretty);
-    } else {
-        // Запасной вариант — только если русского совсем нет
-        QString fallback = !en.isEmpty() ? en : lemma;
-        if (!fallback.isEmpty()) {
-            html += QString::fromUtf8(
-                "<div style='color:#666; font-size:13px;'>"
-                "<i>Русская статья отсутствует.</i><br>%1</div>")
-                .arg(fallback.toHtmlEscaped());
-        } else {
-            html += QString::fromUtf8("<div style='color:#888;'>перевод не найден</div>");
+    QStringList variants;
+    variants << full;
+    variants << full.toLower();
+    if (full.size() > 1) {
+        variants << full.mid(1); // 1247
+        variants << (QStringLiteral("0") + full.mid(1));
+    }
+    // G 1247
+    if (full.size() > 1)
+        variants << (full.left(1) + QStringLiteral(" ") + full.mid(1));
+
+    QStringList results;
+
+    for (const QString &root : roots) {
+        QDir dir(root);
+        if (!dir.exists())
+            continue;
+        for (const QString &folder : dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+            Module mod(dir.absoluteFilePath(folder));
+            if (!mod.isValid())
+                continue;
+            const QString n = mod.name().toLower();
+            const bool dictLike = mod.isDictionary()
+                || n.contains(QLatin1String("strong"))
+                || n.contains(QString::fromUtf8("стронг"))
+                || n.contains(QString::fromUtf8("дворецк"))
+                || n.contains(QLatin1String("lexicon"))
+                || n.contains(QString::fromUtf8("лексикон"));
+            if (!dictLike)
+                continue;
+
+            // data.sqlite в папке модуля
+            const QString dbPath = dir.absoluteFilePath(folder) + QStringLiteral("/data.sqlite");
+            if (!QFile::exists(dbPath))
+                continue;
+
+            const QString conn = QStringLiteral("dict_lookup_%1").arg(qHash(dbPath + full));
+            {
+                if (QSqlDatabase::contains(conn))
+                    QSqlDatabase::removeDatabase(conn);
+                QSqlDatabase ddb = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), conn);
+                ddb.setDatabaseName(dbPath);
+                ddb.setConnectOptions(QStringLiteral("QSQLITE_OPEN_READONLY"));
+                if (!ddb.open()) {
+                    QSqlDatabase::removeDatabase(conn);
+                    continue;
+                }
+
+                // Таблица strongs?
+                {
+                    QSqlQuery q(ddb);
+                    if (q.exec(QStringLiteral(
+                            "SELECT name FROM sqlite_master WHERE type='table' AND name='strongs'"))
+                        && q.next()) {
+                        q.prepare(QStringLiteral(
+                            "SELECT num, lemma, gloss_en, gloss_ru, def_en, deriv FROM strongs WHERE num = ? LIMIT 1"));
+                        q.addBindValue(full);
+                        if (q.exec() && q.next()) {
+                            QString html = formatFromStrongsTable(q);
+                            ddb.close();
+                            QSqlDatabase::removeDatabase(conn);
+                            if (!html.isEmpty())
+                                return html;
+                        }
+                    }
+                }
+
+                // Конвертированный словарь: verses с <b>TOPIC</b>
+                for (const QString &var : variants) {
+                    QSqlQuery q(ddb);
+                    // topic в начале жирным
+                    q.prepare(QStringLiteral(
+                        "SELECT text FROM verses WHERE text LIKE ? ESCAPE '\\' LIMIT 3"));
+                    // ищем <b ...>G1247</b> или просто >G1247<
+                    const QString pat = QStringLiteral("%") + var + QStringLiteral("%");
+                    q.addBindValue(pat);
+                    if (!q.exec())
+                        continue;
+                    while (q.next()) {
+                        QString text = q.value(0).toString();
+                        // убедиться, что topic — именно этот номер, а не вхождение в другой статье
+                        const QString upper = text.toUpper();
+                        const QString vup = var.toUpper();
+                        int idx = upper.indexOf(vup);
+                        if (idx < 0)
+                            continue;
+                        // предпочтительно сразу после <b
+                        bool okTopic = false;
+                        int bPos = text.toLower().indexOf(QLatin1String("<b"));
+                        if (bPos >= 0 && bPos < idx && idx - bPos < 80)
+                            okTopic = true;
+                        // или в начале
+                        if (idx < 30)
+                            okTopic = true;
+                        // точная граница: до/после не цифра
+                        if (idx > 0) {
+                            QChar prev = upper.at(idx - 1);
+                            if (prev.isDigit() || prev.isLetter())
+                                continue;
+                        }
+                        int after = idx + vup.size();
+                        if (after < upper.size()) {
+                            QChar nxt = upper.at(after);
+                            if (nxt.isDigit())
+                                continue;
+                        }
+                        if (!okTopic && idx > 40)
+                            continue;
+
+                        // заголовок модуля + текст статьи
+                        QString block = QStringLiteral(
+                            "<div style='margin-bottom:0.75em;'>"
+                            "<div style='color:#6a5a40;font-size:12px;margin-bottom:0.35em'>%1</div>"
+                            "%2</div>")
+                                            .arg(mod.name().toHtmlEscaped(), text);
+                        results.append(block);
+                        break; // одна статья из этого модуля
+                    }
+                    if (!results.isEmpty() && (n.contains(QLatin1String("strong"))
+                                               || n.contains(QString::fromUtf8("стронг"))))
+                        break; // strong модуль — достаточно
+                }
+                ddb.close();
+                QSqlDatabase::removeDatabase(conn);
+            }
+            if (!results.isEmpty() && (n.contains(QLatin1String("strong"))
+                                       || n.contains(QString::fromUtf8("стронг"))))
+                break;
         }
     }
 
-    html += QString::fromUtf8("</div>");
-    return html;
+    if (!results.isEmpty()) {
+        QString html = QString::fromUtf8(
+            "<div style='margin-bottom:6px;'><b style='font-size:15px;color:#6b2c0d;'>%1</b></div>")
+                           .arg(full.toHtmlEscaped());
+        html += results.join(QString());
+        return html;
+    }
+    return {};
 }
 
 QString Module::lookupGloss(const QString &greekWord)

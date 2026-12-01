@@ -73,24 +73,7 @@ Module* ModuleManager::moduleAt(int index) const
 
 bool ModuleManager::ensureTestModule()
 {
-    // Встроенный Синодальный перевод (слова Иисуса — красным)
-    QString synPath = m_modulesPath + "/synodal";
-    if (!(QDir(synPath).exists() && QFile::exists(synPath + "/data.sqlite"))) {
-        QStringList candidates;
-        candidates << "/usr/share/bibleapp/modules/synodal";
-        candidates << QCoreApplication::applicationDirPath() + "/../share/bibleapp/modules/synodal";
-        candidates << QCoreApplication::applicationDirPath() + "/modules/synodal";
-        for (const QString &src : candidates) {
-            if (QDir(src).exists() && QFile::exists(src + "/data.sqlite")) {
-                QDir().mkpath(synPath);
-                QFile::copy(src + "/data.sqlite", synPath + "/data.sqlite");
-                QFile::copy(src + "/module.json", synPath + "/module.json");
-                break;
-            }
-        }
-    }
-
-    loadModules();
+    // Встроенные модули не поставляются — только то, что установил пользователь
     return true;
 }
 

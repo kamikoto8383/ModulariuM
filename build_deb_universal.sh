@@ -147,19 +147,12 @@ if [ "$MAKE_DEB" -eq 1 ]; then
     install -Dm755 "$BIN" "$STAGE/usr/bin/bibleapp"
     install -Dm644 resources/bibleapp.png "$STAGE/usr/share/pixmaps/bibleapp.png"
 
-    # Словари и общие SQLite-ресурсы
+    # Без встроенных модулей/словарей (синодальный, Thayer, Strong и т.д.)
     mkdir -p "$STAGE/usr/share/bibleapp"
-    cp resources/*.sqlite "$STAGE/usr/share/bibleapp/" 2>/dev/null || true
 
-    # Шрифты
+    # Шрифты (интерфейс)
     if [ -d resources/fonts ]; then
         cp -r resources/fonts "$STAGE/usr/share/bibleapp/fonts"
-    fi
-
-    # Встроенный Синодальный перевод
-    mkdir -p "$STAGE/usr/share/bibleapp/modules"
-    if [ -d "resources/modules/synodal" ]; then
-        cp -r "resources/modules/synodal" "$STAGE/usr/share/bibleapp/modules/synodal"
     fi
 
     # Ярлык
@@ -218,7 +211,6 @@ if [ "$DO_INSTALL" -eq 1 ]; then
         echo "==> Установка без .deb (--no-deb)..."
         sudo install -Dm755 "$BIN" /usr/local/bin/bibleapp
         sudo mkdir -p /usr/share/bibleapp/modules /usr/share/bibleapp/fonts /usr/share/pixmaps
-        sudo cp resources/*.sqlite /usr/share/bibleapp/ 2>/dev/null || true
         sudo cp -r resources/fonts/* /usr/share/bibleapp/fonts/ 2>/dev/null || true
         # встроенные модули не копируем
         sudo cp resources/bibleapp.png /usr/share/pixmaps/bibleapp.png
