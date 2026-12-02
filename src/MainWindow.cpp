@@ -46,7 +46,7 @@ MainWindow::MainWindow(QWidget *parent)
 {
     setMinimumSize(1000, 650);
     resize(1280, 800);
-    setWindowTitle(QString::fromUtf8("ModulariuM beta"));
+    setWindowTitle(QString::fromUtf8("StronexBible"));
 
     // флаг до построения меню
     m_scrollSyncEnabled = appSettings().value(QStringLiteral("ui/scrollSync"), true).toBool();
@@ -297,7 +297,7 @@ void MainWindow::setupUi()
     auto *menuHelp = menuBar()->addMenu(QString::fromUtf8("Справка"));
     menuHelp->addAction(QString::fromUtf8("О программе"), this, [this]() {
         if (m_statusLabel)
-            m_statusLabel->setText(QString::fromUtf8("ModulariuM beta, версия 1.6.8"));
+            m_statusLabel->setText(QString::fromUtf8("StronexBible, версия 1.7.0"));
     });
 
     m_centralRoot = new QWidget(this);

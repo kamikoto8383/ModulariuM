@@ -593,9 +593,11 @@ static QString htmlSynodalOnly(const QString &bookName, int chapter, int verseFr
     roots << QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/modules");
     // старые и альтернативные пути установки
     roots << QDir::homePath() + QStringLiteral("/.local/share/ModulariuM/modules");
+    roots << QDir::homePath() + QStringLiteral("/.local/share/StronexBible/modules");
     roots << QDir::homePath() + QStringLiteral("/.local/share/bibleapp/modules");
     roots << QDir::homePath() + QStringLiteral("/.config/bibleapp/modules");
     roots << QDir::homePath() + QStringLiteral("/.config/ModulariuM/modules");
+    roots << QDir::homePath() + QStringLiteral("/.config/StronexBible/modules");
 
     QString bestPath;
     int bestScore = -1;
@@ -3413,9 +3415,13 @@ void BibleView::onAnchorClicked(const QUrl &url)
     }
 
     QString html;
-    if (!strong.isEmpty()) {
+    // 1) сначала греческое/евр. слово в установленных словарях (СимфГрч, лексиконы…)
+    if (!word.isEmpty())
+        html = Module::lookupInDictionaries(word);
+    // 2) затем номер Стронга
+    if (html.isEmpty() && !strong.isEmpty())
         html = Module::lookupInDictionaries(strong);
-    }
+    // 3) глосса из подстрочника / мини-лексикон
     if (html.isEmpty()) {
         if (meaning.isEmpty())
             meaning = Module::lookupGloss(word);
@@ -3425,7 +3431,6 @@ void BibleView::onAnchorClicked(const QUrl &url)
         html = QString::fromUtf8("<b>%1</b> — %2").arg(word.toHtmlEscaped(), meaning.toHtmlEscaped());
         if (!strong.isEmpty())
             html = QString::fromUtf8("<b>%1</b> · ").arg(strong.toHtmlEscaped()) + html;
-
     }
     showWordInfo(html);
 }

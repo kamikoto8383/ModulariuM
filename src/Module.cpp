@@ -296,14 +296,27 @@ bool Module::isBibleText() const
     if (!m_valid)
         return false;
     const QString t = m_type.toLower().trimmed();
-    if (t.isEmpty() || t == QLatin1String("bible") || t == QLatin1String("text")
-        || t == QLatin1String("interlinear") || t == QLatin1String("biblequote"))
-        return true;
-    if (t.contains(QLatin1String("comment")) || t.contains(QLatin1String("коммент"))
+    const QString n = m_name.toLower();
+    // Словари / комментарии / толкования / сноски — не библейский текст
+    if (t.contains(QLatin1String("comment")) || t.contains(QString::fromUtf8("коммент"))
         || t.contains(QLatin1String("dict")) || t.contains(QLatin1String("lexicon"))
-        || t.contains(QLatin1String("словарь")) || t.contains(QLatin1String("notes")))
+        || t.contains(QString::fromUtf8("слов")) || t.contains(QLatin1String("concord"))
+        || t.contains(QString::fromUtf8("симфон")) || t.contains(QString::fromUtf8("справ"))
+        || t.contains(QString::fromUtf8("толкован")) || t.contains(QLatin1String("exposit"))
+        || t.contains(QLatin1String("footnote")) || t.contains(QString::fromUtf8("сноск"))
+        || t.contains(QLatin1String("notes")) || t == QLatin1String("strong"))
         return false;
-    // по умолчанию считаем библейским текстом, если есть книги/главы
+    if (t.isEmpty() || t == QLatin1String("bible") || t == QLatin1String("text")
+        || t == QLatin1String("interlinear") || t == QLatin1String("biblequote")
+        || t.contains(QLatin1String("bible")))
+        return true;
+    // Имя словаря без type=bible
+    if (n.contains(QString::fromUtf8("словарь")) || n.contains(QString::fromUtf8("словарн"))
+        || n.contains(QLatin1String("dict"))
+        || n.contains(QString::fromUtf8("симфон")) || n.contains(QString::fromUtf8("лексикон"))
+        || n.contains(QString::fromUtf8("дворецк")))
+        return false;
+    // по умолчанию — библейский текст (переводы)
     return true;
 }
 
@@ -314,18 +327,39 @@ bool Module::isDictionary() const
         return false;
     const QString t = m_type.toLower().trimmed();
     const QString n = m_name.toLower();
-    return t.contains(QLatin1String("dict"))
+
+    // Явный тип словаря / лексикона / симфонии
+    if (t.contains(QLatin1String("dict"))
         || t.contains(QLatin1String("lexicon"))
-        || t.contains(QString::fromUtf8("слов"))
+        || t.contains(QString::fromUtf8("словарь"))
+        || t.contains(QString::fromUtf8("словар"))
         || t.contains(QLatin1String("concord"))
         || t.contains(QString::fromUtf8("симфон"))
         || t.contains(QString::fromUtf8("справ"))
-        || t.contains(QLatin1String("strong"))
-        || n.contains(QLatin1String("strong"))
+        || t == QLatin1String("strong"))
+        return true;
+
+    // Библейский текст (в т.ч. «с номерами Стронга») — не словарь
+    const bool typeBible =
+        t.isEmpty() || t == QLatin1String("bible") || t == QLatin1String("text")
+        || t == QLatin1String("biblequote") || t == QLatin1String("interlinear")
+        || (t.contains(QLatin1String("bible")) && !t.contains(QLatin1String("dict")));
+    if (typeBible)
+        return false;
+    if (t.contains(QLatin1String("comment")) || t.contains(QString::fromUtf8("коммент"))
+        || t.contains(QString::fromUtf8("толкован")) || t.contains(QLatin1String("footnote")))
+        return false;
+
+    // По имени — только если тип не библия
+    return n.contains(QLatin1String("strong"))
         || n.contains(QString::fromUtf8("стронг"))
         || n.contains(QString::fromUtf8("дворецк"))
         || n.contains(QLatin1String("lexicon"))
-        || n.contains(QString::fromUtf8("лексикон"));
+        || n.contains(QString::fromUtf8("лексикон"))
+        || n.contains(QString::fromUtf8("словарь"))
+        || n.contains(QString::fromUtf8("словарн"))
+        || n.contains(QString::fromUtf8("симфон"))
+        || n.contains(QString::fromUtf8("справ"));
 }
 
 bool Module::isCommentary() const
@@ -1987,8 +2021,10 @@ static QSqlDatabase &strongsDb()
         candidates << appData + "/strongs_full.sqlite";
         candidates << appData + "/modules/strongs_full.sqlite";
         candidates << QDir::homePath() + "/.local/share/ModulariuM/strongs_full.sqlite";
+        candidates << QDir::homePath() + "/.local/share/StronexBible/strongs_full.sqlite";
         candidates << QDir::homePath() + "/.local/share/bibleapp/strongs_full.sqlite";
         candidates << QDir::homePath() + "/.local/share/ModulariuM/modules/strongs_full.sqlite";
+        candidates << QDir::homePath() + "/.local/share/StronexBible/modules/strongs_full.sqlite";
         candidates << QDir::homePath() + "/.local/share/bibleapp/modules/strongs_full.sqlite";
         candidates << QCoreApplication::applicationDirPath() + "/strongs_full.sqlite";
         candidates << QCoreApplication::applicationDirPath() + "/../share/bibleapp/strongs_full.sqlite";
@@ -1999,6 +2035,7 @@ static QSqlDatabase &strongsDb()
         QStringList modRoots;
         modRoots << appData + "/modules";
         modRoots << QDir::homePath() + "/.local/share/ModulariuM/modules";
+        modRoots << QDir::homePath() + "/.local/share/StronexBible/modules";
         modRoots << QDir::homePath() + "/.local/share/bibleapp/modules";
         for (const QString &root : modRoots) {
             QDir dir(root);
@@ -2599,8 +2636,10 @@ static QStringList dictionaryModuleRoots()
     const QString appData = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
     roots << appData + QStringLiteral("/modules");
     roots << QDir::homePath() + QStringLiteral("/.local/share/ModulariuM/modules");
+    roots << QDir::homePath() + QStringLiteral("/.local/share/StronexBible/modules");
     roots << QDir::homePath() + QStringLiteral("/.local/share/bibleapp/modules");
     roots << QDir::homePath() + QStringLiteral("/.config/ModulariuM/modules");
+    roots << QDir::homePath() + QStringLiteral("/.config/StronexBible/modules");
     roots << QDir::homePath() + QStringLiteral("/.config/bibleapp/modules");
     roots.removeDuplicates();
     return roots;
@@ -2720,6 +2759,25 @@ static QStringList dictionaryTopicVariants(const QString &rawIn)
         }
     } else {
         variants << raw << upper;
+        // Греческие/еврейские формы: без диакритики (СимфГрч и др.)
+        {
+            const QString nfd = raw.normalized(QString::NormalizationForm_D);
+            QString stripped;
+            for (QChar ch : nfd) {
+                if (ch.category() == QChar::Mark_NonSpacing
+                    || ch.category() == QChar::Mark_SpacingCombining)
+                    continue;
+                if (ch == QChar(0x03C2))
+                    ch = QChar(0x03C3);
+                stripped.append(ch);
+            }
+            stripped = stripped.simplified();
+            if (!stripped.isEmpty()) {
+                variants << stripped;
+                variants << stripped.toLower();
+                variants << stripped.toUpper();
+            }
+        }
     }
 
     // «G 1247», «G1247a», «H0430»
@@ -3187,9 +3245,11 @@ QString Module::lookupStrongArticle(const QString &strongNum)
     QStringList roots;
     roots << QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/modules");
     roots << QDir::homePath() + QStringLiteral("/.local/share/ModulariuM/modules");
+    roots << QDir::homePath() + QStringLiteral("/.local/share/StronexBible/modules");
     roots << QDir::homePath() + QStringLiteral("/.local/share/bibleapp/modules");
     roots << QDir::homePath() + QStringLiteral("/.config/bibleapp/modules");
     roots << QDir::homePath() + QStringLiteral("/.config/ModulariuM/modules");
+    roots << QDir::homePath() + QStringLiteral("/.config/StronexBible/modules");
 
     QStringList variants;
     variants << full;
