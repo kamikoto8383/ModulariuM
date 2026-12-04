@@ -184,6 +184,26 @@ static QString canonicalBookKey(const QString &shortName, const QString &fullNam
         {"3-е иоанна", "3 иоанна"}, {"3е иоанна", "3 иоанна"},
         {"иуд", "иуды"}, {"иуды", "иуды"},
         {"откр", "откровение"}, {"откровение", "откровение"}, {"апокалипсис", "откровение"},
+        // English (MyBible)
+        {"gen", "бытие"}, {"genesis", "бытие"},
+        {"exod", "исход"}, {"exodus", "исход"},
+        {"matt", "матфея"}, {"matthew", "матфея"},
+        {"mark", "марка"}, {"luke", "луки"},
+        {"john", "иоанна"}, {"jn", "иоанна"},
+        {"acts", "деяния"},
+        {"rom", "римлянам"}, {"romans", "римлянам"},
+        {"1cor", "1 коринфянам"}, {"2cor", "2 коринфянам"},
+        {"gal", "галатам"}, {"eph", "ефесянам"},
+        {"phil", "филиппийцам"}, {"col", "колоссянам"},
+        {"1thess", "1 фессалоникийцам"}, {"2thess", "2 фессалоникийцам"},
+        {"1tim", "1 тимофею"}, {"2tim", "2 тимофею"},
+        {"titus", "титу"}, {"tit", "титу"},
+        {"phlm", "филимону"}, {"philemon", "филимону"},
+        {"heb", "евреям"}, {"hebrews", "евреям"},
+        {"jas", "иакова"}, {"james", "иакова"},
+        {"1pet", "1 петра"}, {"2pet", "2 петра"},
+        {"1john", "1 иоанна"}, {"2john", "2 иоанна"}, {"3john", "3 иоанна"},
+        {"jude", "иуды"}, {"rev", "откровение"}, {"revelation", "откровение"},
     };
 
     auto prepare = [](QString k) {
@@ -285,8 +305,18 @@ int Module::findBookIdMatching(const Module *other, int otherBookId) const
             return b.id;
     }
 
-    // Не используем «тот же id» / «тот же индекс» — у MyBible и 1–66 нумерация разная,
-    // а порядок книг в NT-only модулях не совпадает с полной Библией.
+    // Не используем «тот же id» / «тот же индекс» — у MyBible и 1–66 нумерация разная.
+    // Если оба модуля — полные 66 книг в каноническом порядке, сопоставим по порядковому номеру.
+    if (otherIndex >= 0 && other->books().size() == 66 && m_books.size() == 66
+        && otherIndex < m_books.size()) {
+        // Только если канонические ключи порядковых позиций совпадают
+        const QString wantOrd = canonicalBookKey(other->books().at(otherIndex).shortName,
+                                                 other->books().at(otherIndex).fullName);
+        const QString gotOrd = canonicalBookKey(m_books.at(otherIndex).shortName,
+                                                m_books.at(otherIndex).fullName);
+        if (!wantOrd.isEmpty() && wantOrd == gotOrd)
+            return m_books.at(otherIndex).id;
+    }
     Q_UNUSED(otherIndex);
     return -1;
 }
@@ -1577,7 +1607,7 @@ QString Module::getChapterText(int book, int chapter, const QString &highlightQu
                     numberHtml += QString(
                         "<a href='verseact:%2:%3:%1' style='color:#d4891a;text-decoration:none;"
                         "font-size:1.1em;margin-left:4px;vertical-align:middle;opacity:0.95;' "
-                        "title='Действия со стихом'>🔍</a>&nbsp;")
+                        "title='Действия со стихом'><img src='lupa://icon' width='16' height='16' style='vertical-align:middle;margin:0 3px 0 2px;border:0' alt=''/></a>&nbsp;")
                         .arg(v).arg(book).arg(chapter);
                 }
                 result += QString(
@@ -1603,7 +1633,7 @@ QString Module::getChapterText(int book, int chapter, const QString &highlightQu
             ? QString(
                   "<a href='verseact:%2:%3:%1' style='color:#d4891a;text-decoration:none;"
                   "font-size:1.1em;margin-left:4px;vertical-align:middle;opacity:0.95;' "
-                  "title='Действия со стихом'>🔍</a>&nbsp;")
+                  "title='Действия со стихом'><img src='lupa://icon' width='16' height='16' style='vertical-align:middle;margin:0 3px 0 2px;border:0' alt=''/></a>&nbsp;")
                   .arg(v).arg(book).arg(chapter)
             : QString();
         if (isCommentary) {
