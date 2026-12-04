@@ -1208,29 +1208,32 @@ public:
         m_filterAllNames.clear();
         m_filterEnabled.clear();
         m_filterDialogTitle.clear();
+        m_sectionLoader = {};
         m_currentTitle = QString::fromUtf8("Справка");
         m_currentHtml = html;
         updateFilterButtonState();
         applyPage();
     }
 
-    /** Секции + список модулей категории для фильтра (комментарии или Библия). */
+    /** Секции + список модулей категории для фильтра (комментарии или Библия).
+     *  sectionLoader — подгрузка текста модуля по имени (когда включили в фильтре). */
     void setFilterableContent(const QString &title,
                               const QString &headerHtml,
                               const QVector<QPair<QString, QString>> &sections,
                               const QStringList &allCategoryModules,
-                              const QString &filterDialogTitle)
+                              const QString &filterDialogTitle,
+                              const std::function<QString(const QString &)> &sectionLoader = {})
     {
         m_history.clear();
-        m_isCommentaryMode = true; // режим с фильтром
+        m_isCommentaryMode = true;
         m_filterDialogTitle = filterDialogTitle;
         m_currentTitle = title;
         m_commentHeader = headerHtml;
         m_commentSections = sections;
         m_filterAllNames = allCategoryModules;
-        m_filterEnabled.clear();
-        for (const auto &s : sections)
-            m_filterEnabled.insert(s.first);
+        m_sectionLoader = sectionLoader;
+        loadFilterEnabledFromSettings();
+        ensureSectionsForEnabled();
         rebuildCommentaryHtml();
         updateFilterButtonState();
         applyPage();
@@ -1276,6 +1279,64 @@ private:
         if (m_fontLabel)
             m_fontLabel->setText(QString::number(m_fontPt));
         applyPage();
+    }
+
+    QString filterSettingsKey() const
+    {
+        if (m_filterDialogTitle.contains(QString::fromUtf8("Библия"), Qt::CaseInsensitive))
+            return QStringLiteral("filter/bible/enabled");
+        return QStringLiteral("filter/commentary/enabled");
+    }
+
+    void loadFilterEnabledFromSettings()
+    {
+        m_filterEnabled.clear();
+        QSettings &st = appSettings();
+        const QString key = filterSettingsKey();
+        // Ещё ни разу не сохраняли — все имена категории (загрузка текста — отдельно)
+        if (!st.contains(key)) {
+            for (const QString &n : m_filterAllNames)
+                m_filterEnabled.insert(n);
+            return;
+        }
+        const QStringList saved = st.value(key).toStringList();
+        QSet<QString> known;
+        for (const QString &n : m_filterAllNames)
+            known.insert(n);
+        for (const QString &n : saved) {
+            if (known.contains(n))
+                m_filterEnabled.insert(n);
+        }
+    }
+
+    /** Подгрузить текст для включённых в фильтр модулей, которых ещё нет в секциях. */
+    void ensureSectionsForEnabled()
+    {
+        if (!m_sectionLoader)
+            return;
+        QSet<QString> have;
+        for (const auto &s : m_commentSections)
+            have.insert(s.first);
+        for (const QString &name : m_filterEnabled) {
+            if (have.contains(name))
+                continue;
+            const QString html = m_sectionLoader(name);
+            if (!html.trimmed().isEmpty()) {
+                m_commentSections.append(qMakePair(name, html));
+                have.insert(name);
+            }
+        }
+    }
+
+    void saveFilterEnabledToSettings()
+    {
+        QStringList list;
+        for (const QString &n : m_filterEnabled)
+            list.append(n);
+        list.sort(Qt::CaseInsensitive);
+        QSettings &st = appSettings();
+        st.setValue(filterSettingsKey(), list);
+        st.sync();
     }
 
     void updateFilterButtonState()
@@ -1416,6 +1477,8 @@ private:
             if (it && (it->flags() & Qt::ItemIsUserCheckable) && it->checkState() == Qt::Checked)
                 m_filterEnabled.insert(it->text());
         }
+        saveFilterEnabledToSettings();
+        ensureSectionsForEnabled();
         rebuildCommentaryHtml();
         updateFilterButtonState();
         applyPage();
@@ -1453,6 +1516,7 @@ private:
     QStringList m_filterAllNames;
     QSet<QString> m_filterEnabled;
     QString m_filterDialogTitle;
+    std::function<QString(const QString &)> m_sectionLoader;
     std::function<void(const QUrl &)> m_externalAnchorHandler;
     bool m_nestedRequest = false;
 };
@@ -3108,32 +3172,32 @@ void BibleView::showVerseMenu(int book, int chapter, int verse)
     // Меню после отпускания клика по ссылке — иначе QTextBrowser сразу закрывает popup
     QTimer::singleShot(0, this, [this, book, chapter, verse, bookName, plain, globalPos]() {
         QMenu menu(this);
-        // Скруглённое «бумажное» меню (на Linux нужен translucent + без рамки)
+        // Тёмный стиль как у окна «Фильтр»
         menu.setWindowFlags(menu.windowFlags() | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint);
         menu.setAttribute(Qt::WA_TranslucentBackground);
         menu.setStyleSheet(QStringLiteral(
             "QMenu {"
-            "  background-color: #fffdf8;"
-            "  color: #1a120a;"
-            "  border: 1px solid #8a6a3a;"
+            "  background-color: #2c2620;"
+            "  color: #f0e6d6;"
+            "  border: 1px solid #6a5a48;"
             "  border-radius: 10px;"
             "  padding: 6px 4px;"
             "}"
             "QMenu::item {"
             "  background: transparent;"
-            "  color: #1a120a;"
+            "  color: #f0e6d6;"
             "  padding: 8px 22px 8px 18px;"
             "  border-radius: 6px;"
             "  margin: 2px 6px;"
             "}"
             "QMenu::item:selected {"
-            "  background-color: #f0c878;"
-            "  color: #1a120a;"
+            "  background-color: #4a4034;"
+            "  color: #fff8e8;"
             "}"
-            "QMenu::item:disabled { color: #a09080; }"
+            "QMenu::item:disabled { color: #8a7a68; }"
             "QMenu::separator {"
             "  height: 1px;"
-            "  background: #c4a882;"
+            "  background: #6a5a48;"
             "  margin: 4px 10px;"
             "}"
         ));
@@ -3178,52 +3242,80 @@ void BibleView::showVerseMenu(int book, int chapter, int verse)
 
             const QString sourceName = m_module->name();
             const bool sourceIsSynodal = isSynodalLikeName(sourceName);
-            QVector<QPair<QString, QString>> sections;
+            QHash<QString, QString> nameToPath;
             QStringList allCategory;
-            QSet<QString> seenNames;
-            QSet<QString> seenCat;
 
             for (const QString &root : roots) {
                 QDir dir(root);
                 if (!dir.exists())
                     continue;
                 for (const QString &folder : dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
-                    Module mod(dir.absoluteFilePath(folder));
+                    const QString path = dir.absoluteFilePath(folder);
+                    Module mod(path);
                     if (!isBibleCategory(mod))
                         continue;
                     const QString modName = mod.name();
-                    if (!seenCat.contains(modName)) {
-                        seenCat.insert(modName);
-                        allCategory.append(modName);
-                    }
-                    if (seenNames.contains(modName))
+                    if (nameToPath.contains(modName))
                         continue;
-                    // текущий модуль и дубликаты синодальных — не в сравнении по умолчанию
-                    if (modName == sourceName)
-                        continue;
-                    if (sourceIsSynodal && isSynodalLikeName(modName))
-                        continue;
-                    const int bookId = mod.findBookIdMatching(m_module, book);
-                    if (bookId < 0)
-                        continue;
-                    QString vt = mod.getVerseText(bookId, chapter, verse);
-                    if (vt.trimmed().isEmpty())
-                        continue;
-                    vt.replace(QRegularExpression(QStringLiteral("<br\\s*/?>"),
-                                                  QRegularExpression::CaseInsensitiveOption),
-                               QStringLiteral(" "));
-                    vt = clipToSingleVerse(vt, verse);
-                    if (vt.trimmed().isEmpty())
-                        continue;
-                    QString versesHtml = QStringLiteral(
-                        "<div style='margin:0.25em 0'><sup style='color:#8a5a2b;font-weight:700'>%1</sup> %2</div>")
-                                             .arg(verse)
-                                             .arg(vt);
-                    seenNames.insert(modName);
-                    sections.append(qMakePair(modName, versesHtml));
+                    nameToPath.insert(modName, path);
+                    allCategory.append(modName);
                 }
             }
             allCategory.sort(Qt::CaseInsensitive);
+
+            // Какие грузить: из сохранённого фильтра (или все при первом запуске)
+            QSet<QString> wantLoad;
+            {
+                QSettings &st = appSettings();
+                const QString key = QStringLiteral("filter/bible/enabled");
+                if (!st.contains(key)) {
+                    for (const QString &n : allCategory)
+                        wantLoad.insert(n);
+                } else {
+                    for (const QString &n : st.value(key).toStringList()) {
+                        if (nameToPath.contains(n))
+                            wantLoad.insert(n);
+                    }
+                }
+            }
+
+            auto loadOne = [this, book, chapter, verse, sourceName, sourceIsSynodal, nameToPath](const QString &modName) -> QString {
+                if (modName == sourceName)
+                    return {};
+                if (sourceIsSynodal && isSynodalLikeName(modName))
+                    return {};
+                const QString path = nameToPath.value(modName);
+                if (path.isEmpty())
+                    return {};
+                Module mod(path);
+                if (!mod.isValid())
+                    return {};
+                const int bookId = mod.findBookIdMatching(m_module, book);
+                if (bookId < 0)
+                    return {};
+                QString vt = mod.getVerseText(bookId, chapter, verse);
+                if (vt.trimmed().isEmpty())
+                    return {};
+                vt.replace(QRegularExpression(QStringLiteral("<br\\s*/?>"),
+                                              QRegularExpression::CaseInsensitiveOption),
+                           QStringLiteral(" "));
+                vt = clipToSingleVerse(vt, verse);
+                if (vt.trimmed().isEmpty())
+                    return {};
+                return QStringLiteral(
+                    "<div style='margin:0.25em 0'><sup style='color:#8a5a2b;font-weight:700'>%1</sup> %2</div>")
+                    .arg(verse)
+                    .arg(vt);
+            };
+
+            QVector<QPair<QString, QString>> sections;
+            for (const QString &modName : allCategory) {
+                if (!wantLoad.contains(modName))
+                    continue;
+                const QString html = loadOne(modName);
+                if (!html.isEmpty())
+                    sections.append(qMakePair(modName, html));
+            }
 
             const QString title = QString::fromUtf8("%1 %2:%3 — сравнение переводов")
                                       .arg(bookName).arg(chapter).arg(verse);
@@ -3240,7 +3332,8 @@ void BibleView::showVerseMenu(int book, int chapter, int verse)
             }
             m_wordWindow->setFilterableContent(
                 title, header, sections, allCategory,
-                QString::fromUtf8("Фильтр — Библия"));
+                QString::fromUtf8("Фильтр — Библия"),
+                loadOne);
             m_wordWindow->show();
             m_wordWindow->raise();
             m_wordWindow->activateWindow();
@@ -3300,38 +3393,66 @@ void BibleView::showVerseMenu(int book, int chapter, int verse)
                 return false;
             };
 
-            QVector<QPair<QString, QString>> sections;
+            QHash<QString, QString> nameToPath;
             QStringList allCategory;
-            QSet<QString> seenNames;
-            QSet<QString> seenCat;
 
             for (const QString &root : roots) {
                 QDir dir(root);
                 if (!dir.exists())
                     continue;
                 for (const QString &folder : dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
-                    Module mod(dir.absoluteFilePath(folder));
+                    const QString path = dir.absoluteFilePath(folder);
+                    Module mod(path);
                     if (!mod.isValid() || !isCommentOrExposition(mod))
                         continue;
                     const QString modName = mod.name();
-                    if (!seenCat.contains(modName)) {
-                        seenCat.insert(modName);
-                        allCategory.append(modName);
-                    }
-                    if (seenNames.contains(modName))
+                    if (nameToPath.contains(modName))
                         continue;
-                    const int bookId = mod.findBookIdMatching(m_module, book);
-                    if (bookId < 0)
-                        continue;
-                    QString txt = mod.getVerseText(bookId, chapter, verse);
-                    if (txt.trimmed().isEmpty())
-                        continue;
-                    txt = linkifyStrongNums(linkifyBibleRefs(txt));
-                    seenNames.insert(modName);
-                    sections.append(qMakePair(modName, txt));
+                    nameToPath.insert(modName, path);
+                    allCategory.append(modName);
                 }
             }
             allCategory.sort(Qt::CaseInsensitive);
+
+            QSet<QString> wantLoad;
+            {
+                QSettings &st = appSettings();
+                const QString key = QStringLiteral("filter/commentary/enabled");
+                if (!st.contains(key)) {
+                    for (const QString &n : allCategory)
+                        wantLoad.insert(n);
+                } else {
+                    for (const QString &n : st.value(key).toStringList()) {
+                        if (nameToPath.contains(n))
+                            wantLoad.insert(n);
+                    }
+                }
+            }
+
+            auto loadOne = [this, book, chapter, verse, nameToPath](const QString &modName) -> QString {
+                const QString path = nameToPath.value(modName);
+                if (path.isEmpty())
+                    return {};
+                Module mod(path);
+                if (!mod.isValid())
+                    return {};
+                const int bookId = mod.findBookIdMatching(m_module, book);
+                if (bookId < 0)
+                    return {};
+                QString txt = mod.getVerseText(bookId, chapter, verse);
+                if (txt.trimmed().isEmpty())
+                    return {};
+                return linkifyStrongNums(linkifyBibleRefs(txt));
+            };
+
+            QVector<QPair<QString, QString>> sections;
+            for (const QString &modName : allCategory) {
+                if (!wantLoad.contains(modName))
+                    continue;
+                const QString html = loadOne(modName);
+                if (!html.isEmpty())
+                    sections.append(qMakePair(modName, html));
+            }
 
             const QString title = QString::fromUtf8("%1 %2:%3 — комментарии и толкования")
                                       .arg(bookName).arg(chapter).arg(verse);
@@ -3346,7 +3467,10 @@ void BibleView::showVerseMenu(int book, int chapter, int verse)
                     onAnchorClicked(url);
                 });
             }
-            m_wordWindow->setCommentaryContent(title, header, sections, allCategory);
+            m_wordWindow->setFilterableContent(
+                title, header, sections, allCategory,
+                QString::fromUtf8("Фильтр — Комментарии и толкования"),
+                loadOne);
             m_wordWindow->show();
             m_wordWindow->raise();
             m_wordWindow->activateWindow();
@@ -3661,6 +3785,14 @@ void BibleView::onAnchorClicked(const QUrl &url)
             int verse = parts[2].toInt();
 
             QMenu menu(this);
+            menu.setStyleSheet(QStringLiteral(
+                "QMenu { background-color:#2c2620; color:#f0e6d6; border:1px solid #6a5a48; "
+                "border-radius:10px; padding:6px 4px; }"
+                "QMenu::item { background:transparent; color:#f0e6d6; "
+                "padding:8px 22px 8px 18px; border-radius:6px; margin:2px 6px; }"
+                "QMenu::item:selected { background-color:#4a4034; color:#fff8e8; }"
+                "QMenu::item:disabled { color:#8a7a68; }"
+                "QMenu::separator { height:1px; background:#6a5a48; margin:4px 10px; }"));
             QAction *actCopy = menu.addAction(QString::fromUtf8("Копировать стих"));
             QAction *actCompare = menu.addAction(QString::fromUtf8("Сравнить переводы"));
             QAction *actComment = menu.addAction(QString::fromUtf8("Комментарии и толкования"));
