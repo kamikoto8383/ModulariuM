@@ -929,9 +929,10 @@ static QString linkifyBibleRefs(const QString &html)
 /** Делает кликабельными номера Стронга: G1247, (G5319), H7225. */
 static QString linkifyStrongNums(const QString &html)
 {
-    // максимально простой шаблон: G/H + 1–5 цифр
+    // G/H + 1–5 цифр. Суффикс (H7225a) — только строчная буква, за которой нет цифры,
+    // иначе в «H7225H1254» второе число теряло бы свой префикс.
     static const QRegularExpression re(
-        QStringLiteral(R"(([GHgh])\s*([0-9]{1,5})([a-zA-Z])?)"),
+        QStringLiteral(R"(([GHgh])\s*([0-9]{1,5})([a-z](?![0-9]))?)"),
         QRegularExpression::UseUnicodePropertiesOption);
 
     QString out;
@@ -981,7 +982,7 @@ static QString linkifyStrongNums(const QString &html)
         const QString href = QStringLiteral("http://strong.local/%1").arg(num);
         out += QStringLiteral(
                    "<a href=\"%1\" style=\"color:#8B0000;font-weight:700;"
-                   "text-decoration:underline;cursor:pointer;\">%2</a>")
+                   "text-decoration:underline;cursor:pointer;margin-right:2px;\">%2</a>")
                    .arg(href.toHtmlEscaped(), visible.toHtmlEscaped());
         pos = visTo;
         // если скобки захватили, pos уже visTo; иначе to
