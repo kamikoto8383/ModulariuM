@@ -684,7 +684,7 @@ static QString strongLinkHtml(const QString &rawNumber)
 
     return QStringLiteral(
                "<sup><a href='%1' title='%2' "
-               "style='color:#9a7a4a; text-decoration:none; font-size:0.85em;"
+               "style='color:#8B0000; text-decoration:none; font-size:0.85em;"
                " margin-right:4px;'>%2</a></sup>")
         .arg(href.toString(QUrl::FullyEncoded), n);
 }
