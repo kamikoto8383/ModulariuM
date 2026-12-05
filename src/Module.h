@@ -54,6 +54,10 @@ public:
     QString description() const { return m_description; }
     QString type() const { return m_type; }
     QString language() const { return m_language; }
+    /** Подпись главы из модуля («Глава», «Псалом»…) */
+    QString chapterString() const { return m_chapterString; }
+    QString chapterStringPs() const { return m_chapterStringPs; }
+    QString chapterLabel(int book) const;
 
     QVector<BookInfo> books() const { return m_books; }
     QStringList bookNames() const;
@@ -102,6 +106,8 @@ private:
     QString m_description;
     QString m_type = "bible";
     QString m_language = "ru";
+    QString m_chapterString;
+    QString m_chapterStringPs;
     bool m_valid = false;
     QVector<BookInfo> m_books;
 

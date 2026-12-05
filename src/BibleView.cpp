@@ -1603,7 +1603,8 @@ BibleView::BibleView(QWidget *parent)
     m_bookCombo->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
     navLayout->addWidget(m_bookCombo);
 
-    navLayout->addWidget(makeNavLabel(QString::fromUtf8("Глава:")));
+    m_chapterNavLabel = makeNavLabel(QString::fromUtf8("Глава:"));
+    navLayout->addWidget(m_chapterNavLabel);
     m_chapterCombo = new AnchoredComboBox(this);
     m_chapterCombo->setMinimumWidth(56);
     m_chapterCombo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
@@ -1940,6 +1941,11 @@ void BibleView::fillChapterCombo(int book, int selectChapter)
 
     if (m_chapterLabel)
         m_chapterLabel->setText(QString::fromUtf8("из %1").arg(chapters.size()));
+    if (m_chapterNavLabel) {
+        const QString word = m_module ? m_module->chapterLabel(book)
+                                      : QString::fromUtf8("Глава");
+        m_chapterNavLabel->setText(word + QLatin1Char(':'));
+    }
 }
 
 void BibleView::fillVerseCombo(int book, int chapter, int selectVerse)
@@ -2913,7 +2919,9 @@ void BibleView::loadChapter()
         QString nextLabel = QString::fromUtf8("Следующая  ▶");
         QString centerLabel;
         if (!isDictionary && m_currentChapter > 0) {
-            centerLabel = QString::fromUtf8("Глава %1").arg(m_currentChapter);
+            const QString chWord = m_module ? m_module->chapterLabel(m_currentBook)
+                                            : QString::fromUtf8("Глава");
+            centerLabel = QStringLiteral("%1 %2").arg(chWord).arg(m_currentChapter);
         } else {
             centerLabel = headerText;
         }
@@ -3581,6 +3589,15 @@ void BibleView::onAnchorClicked(const QUrl &url)
             QString mk = url.path();
             if (mk.startsWith(QLatin1Char('/')))
                 mk = mk.mid(1);
+            int noteVerse = 0;
+            // note://n/<стих>/<маркер> (новый формат) или note://n/<маркер>
+            if (url.host().compare(QLatin1String("n"), Qt::CaseInsensitive) == 0) {
+                const QStringList noteParts = mk.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+                if (noteParts.size() >= 2) {
+                    noteVerse = noteParts.at(0).toInt();
+                    mk = noteParts.at(1);
+                }
+            }
             if (mk.startsWith(QLatin1String("n/")))
                 mk = mk.mid(2);
             if (mk.isEmpty()) {
@@ -3606,7 +3623,7 @@ void BibleView::onAnchorClicked(const QUrl &url)
             }
             const int book = m_currentBook;
             const int chapter = m_currentChapter;
-            int verse = m_currentVerse;
+            int verse = noteVerse > 0 ? noteVerse : m_currentVerse;
             if (verse <= 0)
                 verse = 1;
             QString bookName = m_module ? m_module->bookNameById(book) : QString();
@@ -3701,12 +3718,13 @@ void BibleView::onAnchorClicked(const QUrl &url)
                     {380,"Авдий"},{390,"Иона"},{400,"Михей"},{410,"Наум"},{420,"Аввакум"},
                     {430,"Софония"},{440,"Аггей"},{450,"Захария"},{460,"Малахия"},
                     {470,"Матфей"},{480,"Марк"},{490,"Лука"},{500,"Иоанн"},{510,"Деяния"},
-                    {520,"Иаков"},{530,"1 Петра"},{540,"2 Петра"},{550,"1 Иоанна"},
-                    {560,"2 Иоанна"},{570,"3 Иоанна"},{580,"Иуда"},{590,"Римлянам"},
-                    {600,"1 Коринфянам"},{610,"2 Коринфянам"},{620,"Галатам"},{630,"Ефесянам"},
-                    {640,"Филиппийцам"},{650,"Колоссянам"},{660,"1 Фессалоникийцам"},
-                    {670,"2 Фессалоникийцам"},{680,"1 Тимофею"},{690,"2 Тимофею"},
-                    {700,"Титу"},{710,"Филимону"},{720,"Евреям"},{730,"Откровение"},
+                    {520,"Римлянам"},{530,"1 Коринфянам"},{540,"2 Коринфянам"},
+                    {550,"Галатам"},{560,"Ефесянам"},{570,"Филиппийцам"},{580,"Колоссянам"},
+                    {590,"1 Фессалоникийцам"},{600,"2 Фессалоникийцам"},
+                    {610,"1 Тимофею"},{620,"2 Тимофею"},{630,"Титу"},{640,"Филимону"},
+                    {650,"Евреям"},{660,"Иаков"},{670,"1 Петра"},{680,"2 Петра"},
+                    {690,"1 Иоанна"},{700,"2 Иоанна"},{710,"3 Иоанна"},{720,"Иуда"},
+                    {730,"Откровение"},
                     {165,"2 Ездры"},{170,"Товит"},{180,"Иудифь"},{270,"Премудрость Соломона"},
                     {280,"Премудрость Сираха"},{315,"Послание Иеремии"},{320,"Варух"},
                     {462,"1 Маккавейская"},{464,"2 Маккавейская"},{466,"3 Маккавейская"}
@@ -3717,6 +3735,13 @@ void BibleView::onAnchorClicked(const QUrl &url)
             }();
 
             QString bookName = parsedBookName;
+            // Сначала пробуем нумерацию текущего модуля: она совпадает с той,
+            // что используют комментарии/словари этого же семейства MyBible.
+            if (bookName.isEmpty() && m_module && book > 0) {
+                const QString fromModule = m_module->bookNameById(book);
+                if (!fromModule.isEmpty() && fromModule != QString::number(book))
+                    bookName = fromModule;
+            }
             if (bookName.isEmpty()) {
                 if (kBooks.contains(book)) {
                     bookName = kBooks.value(book);

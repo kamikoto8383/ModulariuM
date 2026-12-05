@@ -39,7 +39,7 @@ int main(int argc, char *argv[])
     QApplication app(argc, argv);
     QApplication::setOrganizationName(QStringLiteral("StronexBible"));
     QApplication::setApplicationName(QStringLiteral("StronexBible"));
-    QApplication::setApplicationVersion(QStringLiteral("1.7.0"));
+    QApplication::setApplicationVersion(QStringLiteral("1.7.18"));
     QApplication::setApplicationDisplayName(QString::fromUtf8("StronexBible"));
     QLocale::setDefault(QLocale(QLocale::Russian, QLocale::Russia));
 

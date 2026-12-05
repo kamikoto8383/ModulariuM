@@ -117,6 +117,7 @@ private:
     QComboBox *m_chapterCombo = nullptr;
     QComboBox *m_verseCombo = nullptr;
     QLabel *m_chapterLabel = nullptr;
+    QLabel *m_chapterNavLabel = nullptr;
     QLabel *m_moduleLabel = nullptr;
     QLabel *m_activeBanner = nullptr;
     QTextBrowser *m_textView = nullptr;

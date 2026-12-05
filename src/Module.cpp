@@ -44,6 +44,8 @@ bool Module::load()
     m_description = obj.value("description").toString();
     m_type = obj.value("type").toString("bible");
     m_language = obj.value("language").toString("ru");
+    m_chapterString = obj.value("chapter_string").toString();
+    m_chapterStringPs = obj.value("chapter_string_ps").toString();
 
     if (!openDatabase())
         return false;
@@ -182,7 +184,9 @@ static QString canonicalBookKey(const QString &shortName, const QString &fullNam
         {"2-е иоанна", "2 иоанна"}, {"2е иоанна", "2 иоанна"},
         {"3 ин", "3 иоанна"}, {"3ин", "3 иоанна"}, {"3 иоанна", "3 иоанна"},
         {"3-е иоанна", "3 иоанна"}, {"3е иоанна", "3 иоанна"},
-        {"иуд", "иуды"}, {"иуды", "иуды"},
+        {"иуд", "иуды"}, {"иуды", "иуды"}, {"иуда", "иуды"},
+        {"иаков", "иакова"}, {"иоанн", "иоанна"},
+        {"1 иоанн", "1 иоанна"}, {"2 иоанн", "2 иоанна"}, {"3 иоанн", "3 иоанна"},
         {"откр", "откровение"}, {"откровение", "откровение"}, {"апокалипсис", "откровение"},
         // English (MyBible)
         {"gen", "бытие"}, {"genesis", "бытие"},
@@ -209,7 +213,12 @@ static QString canonicalBookKey(const QString &shortName, const QString &fullNam
     auto prepare = [](QString k) {
         k.replace(QString::fromUtf8("-е"), QStringLiteral(" "));
         k.replace(QString::fromUtf8("-oe"), QStringLiteral(" "));
-        k.replace(QString::fromUtf8("е "), QStringLiteral(" "));
+        // «1е иоанна» → «1 иоанна»
+        k.replace(QRegularExpression(QStringLiteral("(\\d)е\\s")), QStringLiteral("\\1 "));
+        // «послание титу» / «1-е посл. иоанна» → «титу» / «1 иоанна»
+        k.replace(QString::fromUtf8("послание "), QString());
+        k.replace(QString::fromUtf8("посл. "), QString());
+        k.replace(QString::fromUtf8("посл "), QString());
         return k.simplified();
     };
 
@@ -255,9 +264,10 @@ static QString canonicalBookKey(const QString &shortName, const QString &fullNam
 
     QString cb = lookup(b);
     QString ca = lookup(a);
-    if (!b.isEmpty() && cb != b)
+    // Сравниваем с подготовленными формами: lookup() нормализует «1-е посл.» → «1 посл.»
+    if (!b.isEmpty() && cb != prepare(b))
         return cb;
-    if (!a.isEmpty() && ca != a)
+    if (!a.isEmpty() && ca != prepare(a))
         return ca;
     if (!cb.isEmpty())
         return cb;
@@ -445,15 +455,46 @@ QString Module::getVerseText(int book, int chapter, int verse) const
     if (!openDatabase())
         return {};
 
-    QSqlQuery query(m_db);
-    query.prepare("SELECT text FROM verses WHERE book = ? AND chapter = ? AND verse = ?");
-    query.addBindValue(book);
-    query.addBindValue(chapter);
-    query.addBindValue(verse);
+    QString result;
+    {
+        QSqlQuery query(m_db);
+        query.prepare("SELECT text FROM verses WHERE book = ? AND chapter = ? AND verse = ?");
+        query.addBindValue(book);
+        query.addBindValue(chapter);
+        query.addBindValue(verse);
+        if (query.exec() && query.next())
+            result = query.value(0).toString();
+    }
 
-    if (query.exec() && query.next())
-        return query.value(0).toString();
-    return {};
+    // Комментарий, заданный диапазоном стихов (Мэтью Генри и т.п.):
+    // относится ко всем стихам внутри диапазона.
+    {
+        QSqlQuery ranges(m_db);
+        ranges.prepare(QStringLiteral(
+            "SELECT text, chapter_from, verse_from FROM verse_ranges "
+            "WHERE book = ? "
+            "AND ((chapter_from < ?) OR (chapter_from = ? AND verse_from <= ?)) "
+            "AND ((chapter_to > ?) OR (chapter_to = ? AND verse_to >= ?)) "
+            "ORDER BY chapter_from, verse_from"));
+        ranges.addBindValue(book);
+        ranges.addBindValue(chapter);
+        ranges.addBindValue(chapter);
+        ranges.addBindValue(verse);
+        ranges.addBindValue(chapter);
+        ranges.addBindValue(chapter);
+        ranges.addBindValue(verse);
+        if (ranges.exec()) {
+            while (ranges.next()) {
+                // Точный стих уже показан из verses
+                if (ranges.value(1).toInt() == chapter && ranges.value(2).toInt() == verse)
+                    continue;
+                if (!result.isEmpty())
+                    result += QStringLiteral("<hr/>");
+                result += ranges.value(0).toString();
+            }
+        }
+    }
+    return result;
 }
 
 
@@ -1124,6 +1165,23 @@ static QString sanitizeStoredVerseHtml(QString html)
         QStringLiteral("<br\\s*/?>"), QRegularExpression::CaseInsensitiveOption);
     html.replace(reBr, QStringLiteral("\n"));
 
+    // MyBible: <pb/> — абзац, <t>…</t> — строка поэзии, <e>…</e> — выделение
+    html.replace(QRegularExpression(QStringLiteral("<pb\\s*/?>"),
+                                    QRegularExpression::CaseInsensitiveOption),
+                 QStringLiteral("\n"));
+    html.replace(QRegularExpression(QStringLiteral("<t\\b[^>]*>"),
+                                    QRegularExpression::CaseInsensitiveOption),
+                 QStringLiteral("\n"));
+    html.replace(QRegularExpression(QStringLiteral("</t\\s*>"),
+                                    QRegularExpression::CaseInsensitiveOption),
+                 QString());
+    html.replace(QRegularExpression(QStringLiteral("<e\\b[^>]*>"),
+                                    QRegularExpression::CaseInsensitiveOption),
+                 QStringLiteral("<i>"));
+    html.replace(QRegularExpression(QStringLiteral("</e\\s*>"),
+                                    QRegularExpression::CaseInsensitiveOption),
+                 QStringLiteral("</i>"));
+
     static const QRegularExpression reBlock(
         QStringLiteral("<\\/?(?:p|div|h[1-6]|li|tr|table|tbody|thead|tfoot|ul|ol|dl|dt|dd|"
                        "blockquote|section|article|header|footer|figure|figcaption|pre)\\b[^>]*>"),
@@ -1162,7 +1220,7 @@ static QString sanitizeStoredVerseHtml(QString html)
     static const QRegularExpression reFontRed(
         QStringLiteral(
             "<font\\b[^>]*\\bcolor\\s*=\\s*[\"']?\\s*"
-            "(?:#?(?:ff0000|c00000|c62828|cc0000|b71c1c|e53935|f44336|d32f2f|800000|990000|8b0000|a52a2a|b22222|dc143c|b71c1c|red)|"
+            "(?:#?(?:ff0000|c00000|c62828|cc0000|b71c1c|e53935|f44336|d32f2f|800000|990000|8b0000|a52a2a|b22222|dc143c|b71c1c|red|darkred|crimson|firebrick)|"
             "rgb\\s*\\(\\s*2?5?5\\s*,\\s*0\\s*,\\s*0\\s*\\))"
             "[\"']?[^>]*>"),
         QRegularExpression::CaseInsensitiveOption);
@@ -1182,10 +1240,18 @@ static QString sanitizeStoredVerseHtml(QString html)
             "[^\"']*[\"'][^>]*>"),
         QRegularExpression::CaseInsensitiveOption);
 
+    // Слова Иисуса в MyBible / BibleQuote: <j>…</j>
+    static const QRegularExpression reJesusOpen(
+        QStringLiteral("<j\\b[^>]*>"), QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression reJesusClose(
+        QStringLiteral("</j\\s*>"), QRegularExpression::CaseInsensitiveOption);
+
     const QString redOpen = QStringLiteral("<span style=\"color:#c62828;font-weight:500\">");
     html.replace(reFontRed, redOpen);
     html.replace(reSpanRed, redOpen);
     html.replace(reWjOpen, redOpen);
+    html.replace(reJesusOpen, redOpen);
+    html.replace(reJesusClose, QStringLiteral("</span>"));
     html.replace(reFontClose, QStringLiteral("</span>"));
 
     static const QRegularExpression reWjStyleOpen(
@@ -1452,8 +1518,39 @@ QString Module::getChapterText(int book, int chapter, const QString &highlightQu
     const bool showVerseMenu = nameLow.contains(QString::fromUtf8("синодальн"))
         || nameLow.contains(QLatin1String("synodal"));
 
+    // Заголовки разделов (MyBible stories): verse → список заголовков
+    QHash<int, QStringList> storyHeadings;
+    {
+        QSqlQuery sq(m_db);
+        sq.prepare(QStringLiteral(
+            "SELECT verse, title FROM stories WHERE book = ? AND chapter = ? "
+            "ORDER BY verse, rowid"));
+        sq.addBindValue(book);
+        sq.addBindValue(chapter);
+        if (sq.exec()) {
+            while (sq.next())
+                storyHeadings[sq.value(0).toInt()].append(sq.value(1).toString());
+        }
+    }
+    auto storiesHtml = [&](int verse) {
+        const QStringList titles = storyHeadings.value(verse);
+        QString h;
+        for (const QString &t : titles) {
+            if (t.trimmed().isEmpty())
+                continue;
+            h += QStringLiteral(
+                     "<div class='story-heading' style='margin:1.1em 0 0.35em 0; "
+                     "font-weight:700; font-size:1.05em; color:#6b2c0d;'>%1</div>")
+                     .arg(t);
+        }
+        return h;
+    };
+    // Заголовок на стих 0 / перед первым стихом
+    result += storiesHtml(0);
+
     while (query.next()) {
         const int v = query.value(0).toInt();
+        result += storiesHtml(v);
         QString text = query.value(1).toString();
         // Пустые «стихи» (заполнители диапазона) не показываем
         {
@@ -1582,10 +1679,12 @@ QString Module::getChapterText(int book, int chapter, const QString &highlightQu
                 }
                 out += text.mid(pos, from - pos);
                 const QString mk = m.captured(1);
+                // В ссылке передаём и стих, в котором стоит маркер, иначе сноска
+                // ищется по текущему стиху из выпадающего списка, а не по нужному.
                 out += QString(
-                    QStringLiteral("<a href=\"note://n/%1\" style=\"color:#8B4513;font-weight:700;"
-                    "text-decoration:none;\" title=\"Сноска [%1]\">[%1]</a>")
-                    .arg(mk.toHtmlEscaped()));
+                    QStringLiteral("<a href=\"note://n/%1/%2\" style=\"color:#8B4513;font-weight:700;"
+                    "text-decoration:none;\" title=\"Сноска [%2]\">[%2]</a>")
+                    .arg(v).arg(mk.toHtmlEscaped()));
                 pos = int(m.capturedEnd());
             }
             if (pos > 0) {
@@ -1760,6 +1859,19 @@ QString Module::bookNameById(int id) const
     for (const auto &b : m_books)
         if (b.id == id) return b.fullName;
     return QString::number(id);
+}
+
+QString Module::chapterLabel(int book) const
+{
+    const QString base = m_chapterString.isEmpty()
+                             ? QString::fromUtf8("Глава")
+                             : m_chapterString;
+    if (!m_chapterStringPs.isEmpty()) {
+        const QString full = bookNameById(book).toLower();
+        if (full.contains(QString::fromUtf8("псалт")) || full.contains(QString::fromUtf8("псалом")))
+            return m_chapterStringPs;
+    }
+    return base;
 }
 
 
@@ -3006,22 +3118,57 @@ QString Module::lookupInDictionaries(const QString &topicIn)
 
                 if (hasDictionary) {
                     auto loadArticle = [&](const QString &topic) -> QString {
-                        QSqlQuery q(db);
-                        q.prepare(QStringLiteral(
-                            "SELECT definition, short_definition FROM dictionary "
-                            "WHERE topic = ? COLLATE NOCASE LIMIT 1"));
-                        q.addBindValue(topic);
-                        if (!q.exec() || !q.next())
-                            return {};
-                        QString html = sanitizeDictionaryHtml(q.value(0).toString());
+                        QString raw;
+                        QString shortDef;
+                        QString lexeme;
+                        QString translit;
+                        QString pron;
+                        {
+                            QSqlQuery q(db);
+                            q.prepare(QStringLiteral(
+                                "SELECT definition, short_definition, lexeme, transliteration, pronunciation "
+                                "FROM dictionary WHERE topic = ? COLLATE NOCASE LIMIT 1"));
+                            q.addBindValue(topic);
+                            if (q.exec() && q.next()) {
+                                raw = q.value(0).toString();
+                                shortDef = q.value(1).toString();
+                                lexeme = q.value(2).toString();
+                                translit = q.value(3).toString();
+                                pron = q.value(4).toString();
+                            } else {
+                                // Старый формат без лексических полей
+                                QSqlQuery q2(db);
+                                q2.prepare(QStringLiteral(
+                                    "SELECT definition, short_definition FROM dictionary "
+                                    "WHERE topic = ? COLLATE NOCASE LIMIT 1"));
+                                q2.addBindValue(topic);
+                                if (!q2.exec() || !q2.next())
+                                    return {};
+                                raw = q2.value(0).toString();
+                                shortDef = q2.value(1).toString();
+                            }
+                        }
+                        QString html = sanitizeDictionaryHtml(raw);
                         if (html.isEmpty()) {
-                            const QString shortDef = q.value(1).toString().trimmed();
-                            if (!shortDef.isEmpty())
-                                html = shortDef.toHtmlEscaped();
+                            const QString sd = shortDef.trimmed();
+                            if (!sd.isEmpty())
+                                html = sd.toHtmlEscaped();
                         }
                         if (html.isEmpty())
                             return {};
                         QString out = makeHeader(topic);
+                        // Лексема, транслитерация, произношение — как задумано в MyBible
+                        QStringList extra;
+                        if (!lexeme.isEmpty())
+                            extra << QStringLiteral("<span style=\"font-size:15px;color:#1565c0;\">%1</span>")
+                                         .arg(lexeme.toHtmlEscaped());
+                        if (!translit.isEmpty())
+                            extra << QStringLiteral("<i>%1</i>").arg(translit.toHtmlEscaped());
+                        if (!pron.isEmpty())
+                            extra << QStringLiteral("[%1]").arg(pron.toHtmlEscaped());
+                        if (!extra.isEmpty())
+                            out += QStringLiteral("<div style=\"margin:-4px 0 8px 0;color:#6a5a40;\">%1</div>")
+                                       .arg(extra.join(QStringLiteral(" · ")));
                         out += QStringLiteral("<div style=\"line-height:1.5;\">%1</div>").arg(html);
                         out += dictionaryCognatesHtml(db, topic);
                         return out;
