@@ -828,10 +828,6 @@ static QString makeInterlinearChip(const QString &orig, const QString &gloss,
     // Морфология вида T-NSM не должна разрываться по дефису на две строки
     QString morphDisplay = morph;
     morphDisplay.replace(QLatin1Char('-'), QChar(0x2011));
-    const QString top = gloss.isEmpty()
-                            ? (morph.isEmpty() ? QStringLiteral("&nbsp;")
-                                               : morphDisplay.toHtmlEscaped())
-                            : gloss.toHtmlEscaped();
     const QString bottom = strongFull.isEmpty()
                                ? QString()
                                : strongFull.toHtmlEscaped();
@@ -842,25 +838,32 @@ static QString makeInterlinearChip(const QString &orig, const QString &gloss,
                                      QString::fromUtf8(QUrl::toPercentEncoding(strongFull)),
                                      QString::fromUtf8(QUrl::toPercentEncoding(morph)));
 
+    // Qt не поддерживает inline-block и блочные span, поэтому чип раскладываем
+    // в одну inline-строку: оригинал, глосса, номер Стронга, морфология.
+    const QString strongPart = bottom.isEmpty()
+        ? QString()
+        : QStringLiteral(" <sup style='font-size:11px;color:#8B0000;'>%1</sup>")
+              .arg(bottom);
+    const QString morphPart = morph.isEmpty()
+        ? QString()
+        : QStringLiteral(" <span style='font-size:11px;color:#6a5a4a;'>%1</span>")
+              .arg(morphDisplay.toHtmlEscaped());
+
     // Только одинарные кавычки в атрибутах — чтобы " в тексте не ломал HTML
     return QStringLiteral(
-               "<span style='display:inline-block;text-align:center;margin:0 14px 14px 0;"
-               "vertical-align:top;max-width:15em'>"
-               "<a href='%1' title='%2' style='color:%6;text-decoration:none;cursor:pointer'>"
-               "<span style='display:block;font-size:20px;color:%7;line-height:1.35;font-weight:600'>%3</span>"
-               "<span style='display:block;font-size:18px;line-height:1.35;color:%8;"
-               "border-bottom:1px dotted #8a7a60;margin-top:2px'>%4</span>"
-               "<span style='display:block;white-space:nowrap;font-size:12px;color:#6a5a4a;"
-               "line-height:1.2;margin-top:1px'>%5</span>"
-               "</a></span>")
+               "<span style='margin:0 14px 0 0;'>"
+               "<a href='%1' title='%2' style='text-decoration:none;cursor:pointer'>"
+               "<span style='font-size:18px;font-weight:600;color:%6;'>%3</span>"
+               " <span style='font-size:15px;color:#1a120a;'>%4</span>"
+               "%5%7"
+               "</a></span> ")
         .arg(hrefStr.toHtmlEscaped(),
              title.toHtmlEscaped(),
-             top,
              orig.toHtmlEscaped(),
-             bottom,
-             isRed ? QStringLiteral("#b71c1c") : QStringLiteral("#2d6a4f"),
-             isRed ? QStringLiteral("#c62828") : QStringLiteral("#1a120a"),
-             isRed ? QStringLiteral("#c62828") : QStringLiteral("#1a120a"));
+             gloss.toHtmlEscaped(),
+             strongPart,
+             isRed ? QStringLiteral("#b71c1c") : QStringLiteral("#c62828"),
+             morphPart);
 }
 
 static QString splitInterlinearGlued(const QString &text)
@@ -998,7 +1001,7 @@ static QString annotatePlainInterlinear(const QString &text)
             ++i;
         }
     }
-    return QStringLiteral("<div style='font-size:19px; line-height:1.65;'>")
+    return QStringLiteral("<div style='font-size:19px; line-height:2.1;'>")
         + out.join(QString())
         + QStringLiteral("</div>");
 }

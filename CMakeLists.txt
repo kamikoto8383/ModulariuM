@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(StronexBible VERSION 1.7.26 LANGUAGES CXX)
+project(StronexBible VERSION 1.7.27 LANGUAGES CXX)
 # Executable binary remains "bibleapp" for deb path compatibility (/usr/share/bibleapp)
 
 set(CMAKE_CXX_STANDARD 17)
