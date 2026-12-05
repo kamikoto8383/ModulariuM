@@ -982,7 +982,7 @@ static QString linkifyStrongNums(const QString &html)
         const QString href = QStringLiteral("http://strong.local/%1").arg(num);
         out += QStringLiteral(
                    "<a href=\"%1\" style=\"color:#8B0000;font-weight:700;"
-                   "text-decoration:underline;cursor:pointer;margin-right:2px;\">%2</a>")
+                   "text-decoration:underline;cursor:pointer;margin-right:4px;\">%2</a>")
                    .arg(href.toHtmlEscaped(), visible.toHtmlEscaped());
         pos = visTo;
         // если скобки захватили, pos уже visTo; иначе to

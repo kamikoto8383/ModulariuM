@@ -1153,15 +1153,20 @@ static QString expandStrongTags(QString html, int book)
     QString out;
     out.reserve(html.size());
     int pos = 0;
+    int lastEnd = -1;
     auto it = re.globalMatch(html);
     while (it.hasNext()) {
         const auto m = it.next();
         out += html.mid(pos, int(m.capturedStart()) - pos);
+        // Два номера подряд (без текста между ними) разделяем пробелом
+        if (int(m.capturedStart()) == lastEnd)
+            out += QLatin1Char(' ');
         QString letter = m.captured(1).toUpper();
         if (letter.isEmpty())
             letter = defaultLetter;
         out += letter + m.captured(2) + m.captured(3);
-        pos = int(m.capturedEnd());
+        lastEnd = int(m.capturedEnd());
+        pos = lastEnd;
     }
     out += html.mid(pos);
     return out;
