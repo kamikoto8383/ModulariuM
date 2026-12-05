@@ -825,8 +825,12 @@ static QString makeInterlinearChip(const QString &orig, const QString &gloss,
     if (!morph.isEmpty())
         title += QStringLiteral(" [") + morph + QLatin1Char(']');
 
+    // Морфология вида T-NSM не должна разрываться по дефису на две строки
+    QString morphDisplay = morph;
+    morphDisplay.replace(QLatin1Char('-'), QChar(0x2011));
     const QString top = gloss.isEmpty()
-                            ? (morph.isEmpty() ? QStringLiteral("&nbsp;") : morph.toHtmlEscaped())
+                            ? (morph.isEmpty() ? QStringLiteral("&nbsp;")
+                                               : morphDisplay.toHtmlEscaped())
                             : gloss.toHtmlEscaped();
     const QString bottom = strongFull.isEmpty()
                                ? QString()
@@ -840,13 +844,14 @@ static QString makeInterlinearChip(const QString &orig, const QString &gloss,
 
     // Только одинарные кавычки в атрибутах — чтобы " в тексте не ломал HTML
     return QStringLiteral(
-               "<span style='display:inline-block;text-align:center;margin:0 8px 12px 0;"
-               "vertical-align:top;max-width:12em'>"
+               "<span style='display:inline-block;text-align:center;margin:0 14px 14px 0;"
+               "vertical-align:top;max-width:15em'>"
                "<a href='%1' title='%2' style='color:%6;text-decoration:none;cursor:pointer'>"
                "<span style='display:block;font-size:20px;color:%7;line-height:1.35;font-weight:600'>%3</span>"
                "<span style='display:block;font-size:18px;line-height:1.35;color:%8;"
                "border-bottom:1px dotted #8a7a60;margin-top:2px'>%4</span>"
-               "<span style='display:block;font-size:12px;color:#6a5a4a;line-height:1.2;margin-top:1px'>%5</span>"
+               "<span style='display:block;white-space:nowrap;font-size:12px;color:#6a5a4a;"
+               "line-height:1.2;margin-top:1px'>%5</span>"
                "</a></span>")
         .arg(hrefStr.toHtmlEscaped(),
              title.toHtmlEscaped(),

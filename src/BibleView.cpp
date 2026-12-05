@@ -935,6 +935,28 @@ static QString linkifyStrongNums(const QString &html)
         QStringLiteral(R"(([GHgh])\s*([0-9]{1,5})([a-z](?![0-9]))?)"),
         QRegularExpression::UseUnicodePropertiesOption);
 
+    // Границы уже существующих ссылок: внутрь них вставлять новые <a> нельзя
+    // (вложенные якоря ломают разметку подстрочника).
+    QVector<QPair<int, int>> anchorRanges;
+    {
+        static const QRegularExpression reAnchor(
+            QStringLiteral("<a\\b[^>]*>.*?</a>"),
+            QRegularExpression::CaseInsensitiveOption
+                | QRegularExpression::DotMatchesEverythingOption);
+        auto ai = reAnchor.globalMatch(html);
+        while (ai.hasNext()) {
+            const auto am = ai.next();
+            anchorRanges.append({int(am.capturedStart()), int(am.capturedEnd())});
+        }
+    }
+    auto insideAnchor = [&](int p) {
+        for (const auto &r : anchorRanges) {
+            if (p >= r.first && p < r.second)
+                return true;
+        }
+        return false;
+    };
+
     QString out;
     int pos = 0;
     auto it = re.globalMatch(html);
@@ -949,6 +971,8 @@ static QString linkifyStrongNums(const QString &html)
         const int lastLt = html.lastIndexOf(QLatin1Char('<'), from);
         const int lastGt = html.lastIndexOf(QLatin1Char('>'), from);
         if (lastLt > lastGt)
+            continue;
+        if (insideAnchor(from))
             continue;
         const QString before = html.mid(qMax(0, from - 64), 64);
         if (before.contains(QLatin1String("href=")) || before.contains(QLatin1String("strong.local")))
