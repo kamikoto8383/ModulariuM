@@ -1142,6 +1142,78 @@ static QString highlightSearchTerms(const QString &escapedText, const QString &q
     return out;
 }
 
+/** MyBible: <S>7225</S> → H7225/G7225 (буква по книге; 470+ — Новый Завет).
+ *  Кликабельность номерам даёт linkifyStrongNums в окне чтения. */
+static QString expandStrongTags(QString html, int book)
+{
+    static const QRegularExpression re(
+        QStringLiteral("<S>\\s*([GH]?)(\\d{1,5})([a-z]?)\\s*</S>"),
+        QRegularExpression::CaseInsensitiveOption);
+    const QString defaultLetter = book >= 470 ? QStringLiteral("G") : QStringLiteral("H");
+    QString out;
+    out.reserve(html.size());
+    int pos = 0;
+    auto it = re.globalMatch(html);
+    while (it.hasNext()) {
+        const auto m = it.next();
+        out += html.mid(pos, int(m.capturedStart()) - pos);
+        QString letter = m.captured(1).toUpper();
+        if (letter.isEmpty())
+            letter = defaultLetter;
+        out += letter + m.captured(2) + m.captured(3);
+        pos = int(m.capturedEnd());
+    }
+    out += html.mid(pos);
+    return out;
+}
+
+/** Закрывает незакрытые красные span, чтобы красный цвет не «перетекал»
+ *  в следующие стихи (вложенные <J> в Синодальном тексте). */
+static QString balanceRedSpans(const QString &html)
+{
+    const QString needle = QStringLiteral("color:#c62828");
+    int depth = 0;
+    int spansOpen = 0;
+    int spansClose = 0;
+    QString out;
+    out.reserve(html.size() + 16);
+    int i = 0;
+    while (i < html.size()) {
+        if (html.at(i) == QLatin1Char('<')) {
+            const int gt = html.indexOf(QLatin1Char('>'), i);
+            if (gt < 0)
+                break;
+            const QString tag = html.mid(i, gt - i + 1);
+            const QString low = tag.toLower();
+            if (low.startsWith(QLatin1String("<span"))) {
+                ++spansOpen;
+                if (low.contains(needle))
+                    ++depth;
+            } else if (low == QLatin1String("</span>")) {
+                ++spansClose;
+                if (depth > 0)
+                    --depth;
+            }
+            out += tag;
+            i = gt + 1;
+        } else {
+            out += html.at(i);
+            ++i;
+        }
+    }
+    // Лишние закрывающие span (в источнике бывает </J> дважды) убираем с конца
+    while (spansClose > spansOpen) {
+        const int idx = out.lastIndexOf(QStringLiteral("</span>"), -1, Qt::CaseInsensitive);
+        if (idx < 0)
+            break;
+        out.remove(idx, 7);
+        --spansClose;
+    }
+    while (depth-- > 0)
+        out += QStringLiteral("</span>");
+    return out;
+}
+
 /** Оставляет в сохранённом фрагменте только безопасные inline-теги. */
 static QString sanitizeStoredVerseHtml(QString html)
 {
@@ -1285,6 +1357,9 @@ static QString sanitizeStoredVerseHtml(QString html)
     html.replace(reEmptyI, QString());
     html.replace(reEmptyB, QString());
     html.replace(reEmptySup, QString());
+
+    // Красный текст не должен выходить за пределы стиха
+    html = balanceRedSpans(html);
 
     html.replace(QChar(0x00A0), QLatin1Char(' '));
     return html.trimmed();
@@ -1552,6 +1627,9 @@ QString Module::getChapterText(int book, int chapter, const QString &highlightQu
         const int v = query.value(0).toInt();
         result += storiesHtml(v);
         QString text = query.value(1).toString();
+        // MyBible: <S>7225</S> → H7225/G7225
+        if (text.contains(QStringLiteral("<S>"), Qt::CaseInsensitive))
+            text = expandStrongTags(text, book);
         // Пустые «стихи» (заполнители диапазона) не показываем
         {
             bool hasLetter = false;

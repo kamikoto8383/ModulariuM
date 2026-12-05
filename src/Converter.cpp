@@ -688,6 +688,78 @@ static QString strongLinkHtml(const QString &rawNumber)
         .arg(href.toString(QUrl::FullyEncoded), n);
 }
 
+/** Закрывает незакрытые красные span (вложенные <J> и т.п.),
+ *  чтобы красный цвет не «перетекал» в следующие стихи. */
+static QString balanceRedSpans(const QString &html)
+{
+    const QString needle = QStringLiteral("color:#c62828");
+    int depth = 0;
+    int spansOpen = 0;
+    int spansClose = 0;
+    QString out;
+    out.reserve(html.size() + 16);
+    int i = 0;
+    while (i < html.size()) {
+        if (html.at(i) == QLatin1Char('<')) {
+            const int gt = html.indexOf(QLatin1Char('>'), i);
+            if (gt < 0)
+                break;
+            const QString tag = html.mid(i, gt - i + 1);
+            const QString low = tag.toLower();
+            if (low.startsWith(QLatin1String("<span"))) {
+                ++spansOpen;
+                if (low.contains(needle))
+                    ++depth;
+            } else if (low == QLatin1String("</span>")) {
+                ++spansClose;
+                if (depth > 0)
+                    --depth;
+            }
+            out += tag;
+            i = gt + 1;
+        } else {
+            out += html.at(i);
+            ++i;
+        }
+    }
+    // Лишние закрывающие span (в источнике бывает </J> дважды) убираем с конца
+    while (spansClose > spansOpen) {
+        const int idx = out.lastIndexOf(QStringLiteral("</span>"), -1, Qt::CaseInsensitive);
+        if (idx < 0)
+            break;
+        out.remove(idx, 7);
+        --spansClose;
+    }
+    while (depth-- > 0)
+        out += QStringLiteral("</span>");
+    return out;
+}
+
+/** MyBible: <S>7225</S> → кликабельный номер Стронга (H для ВЗ, G для НЗ). */
+static QString expandMyBibleStrongTags(QString html, int bookNumber)
+{
+    static const QRegularExpression re(
+        QStringLiteral("<S>\\s*([GH]?)(\\d{1,5})([a-z]?)\\s*</S>"),
+        QRegularExpression::CaseInsensitiveOption);
+    const QString defaultLetter = bookNumber >= 470 ? QStringLiteral("G")
+                                                    : QStringLiteral("H");
+    QString out;
+    out.reserve(html.size());
+    int pos = 0;
+    auto it = re.globalMatch(html);
+    while (it.hasNext()) {
+        const auto m = it.next();
+        out += html.mid(pos, int(m.capturedStart()) - pos);
+        QString letter = m.captured(1).toUpper();
+        if (letter.isEmpty())
+            letter = defaultLetter;
+        out += strongLinkHtml(letter + m.captured(2) + m.captured(3));
+        pos = int(m.capturedEnd());
+    }
+    out += html.mid(pos);
+    return out;
+}
+
 /** Нормализует красный текст (слова Иисуса) к единому span. */
 static QString normalizeRedLetterHtml(QString html)
 {
@@ -896,6 +968,9 @@ static QString cleanInlineHtml(QString html, bool strongLinks)
     html.replace(reEmptyI, QString());
     html.replace(reEmptyB, QString());
     html.replace(reEmptySup, QString());
+
+    // Красный текст не должен выходить за пределы стиха
+    html = balanceRedSpans(html);
 
     // Построчная нормализация пробелов
     QStringList lines = html.split(QLatin1Char('\n'));
@@ -3572,13 +3647,16 @@ ConversionResult Converter::convertMyBible(const QString &sqliteFilePath, const 
                 "INSERT OR REPLACE INTO verses (book, chapter, verse, text) VALUES (?, ?, ?, ?)"));
             int n = 0;
             while (q.next()) {
-                ins.addBindValue(q.value(0).toInt());
+                const int vbook = q.value(0).toInt();
+                ins.addBindValue(vbook);
                 ins.addBindValue(q.value(1).toInt());
                 ins.addBindValue(q.value(2).toInt());
                 QString vtext = q.value(3).toString();
                 if (vtext.contains(QLatin1Char('<'))) {
                     // Используем общую функцию очистки для единообразия и красоты
                     vtext = cleanInlineHtml(vtext, false);
+                    // MyBible: <S>7225</S> → кликабельный номер Стронга
+                    vtext = expandMyBibleStrongTags(vtext, vbook);
                 }
                 ins.addBindValue(vtext);
                 ins.exec();
