@@ -4000,6 +4000,16 @@ void BibleView::onAnchorClicked(const QUrl &url)
     // 2) затем номер Стронга
     if (html.isEmpty() && !strong.isEmpty())
         html = Module::lookupInDictionaries(strong);
+    // 2б) слово/номер в комментариях и лингвистических ключах (греческий ключ НЗ)
+    {
+        const QString inCommentaries = Module::lookupInCommentaries(word, strong);
+        if (!inCommentaries.isEmpty()) {
+            if (!html.isEmpty())
+                html += QStringLiteral(
+                    "<div style=\"margin:16px 0;border-top:2px solid #c4b090;\"></div>");
+            html += inCommentaries;
+        }
+    }
     // 3) глосса из подстрочника / мини-лексикон
     if (html.isEmpty()) {
         if (meaning.isEmpty())

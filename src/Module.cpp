@@ -3087,6 +3087,9 @@ QString Module::lookupInDictionaries(const QString &topicIn)
     if (variants.isEmpty())
         return {};
 
+    // Показываем статьи из ВСЕХ установленных словарей/лексиконов,
+    // которые содержат эту тему, а не только из первого найденного.
+    QString combined;
     const QVector<DictionaryModuleCandidate> candidates = dictionaryModuleCandidates();
     for (const DictionaryModuleCandidate &cand : candidates) {
         const QString dbPath = cand.path + QStringLiteral("/data.sqlite");
@@ -3307,10 +3310,156 @@ QString Module::lookupInDictionaries(const QString &topicIn)
             db.close();
         }
         QSqlDatabase::removeDatabase(conn);
-        if (!result.isEmpty())
-            return result;
+        if (!result.isEmpty()) {
+            if (!combined.isEmpty())
+                combined += QStringLiteral(
+                    "<div style=\"margin:14px 0;border-top:1px dashed #c4b090;\"></div>");
+            combined += result;
+        }
     }
-    return {};
+    return combined;
+}
+
+/** Поиск греческого слова / номера Стронга в установленных комментариях и ключах
+ *  (например, лингвистический и экзегетический ключ к греческому НЗ). */
+QString Module::lookupInCommentaries(const QString &word, const QString &strongNum)
+{
+    QStringList patterns;
+    const QString strongNorm = normalizeStrongNum(strongNum);
+    if (!strongNorm.isEmpty()) {
+        for (const QString &v : dictionaryTopicVariants(strongNorm))
+            patterns << QStringLiteral("%S:") + v + QStringLiteral("%");
+    }
+    const QString w = word.trimmed();
+    if (!w.isEmpty()) {
+        QStringList wordVars;
+        wordVars << w << w.toLower() << w.toUpper();
+        const QString stripped = dictionaryFormNorm(w);
+        if (!stripped.isEmpty()) {
+            wordVars << stripped;
+            // без конечной сигмы
+            QString noFinalSigma = stripped;
+            noFinalSigma.replace(QChar(0x03C2), QChar(0x03C3));
+            wordVars << noFinalSigma;
+        }
+        wordVars.removeDuplicates();
+        for (const QString &v : wordVars) {
+            if (v.size() < 2)
+                continue;
+            patterns << QStringLiteral("%") + v + QStringLiteral("%");
+        }
+    }
+    patterns.removeDuplicates();
+    if (patterns.isEmpty())
+        return {};
+
+    QString combined;
+    int total = 0;
+    QSet<QString> seenModules;
+    for (const QString &root : dictionaryModuleRoots()) {
+        QDir dir(root);
+        if (!dir.exists())
+            continue;
+        for (const QString &folder : dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
+            if (total >= 20)
+                break;
+            const QString path = dir.absoluteFilePath(folder);
+            QFile mf(path + QStringLiteral("/module.json"));
+            if (!mf.exists() || !mf.open(QIODevice::ReadOnly))
+                continue;
+            const QJsonDocument doc = QJsonDocument::fromJson(mf.readAll());
+            mf.close();
+            if (!doc.isObject())
+                continue;
+            const QJsonObject obj = doc.object();
+            const QString name = obj.value(QStringLiteral("name")).toString();
+            const QString type = obj.value(QStringLiteral("type")).toString().toLower();
+            const bool commentaryLike =
+                type.contains(QLatin1String("comment"))
+                || type.contains(QLatin1String("exposit"))
+                || type.contains(QLatin1String("notes"))
+                || type.contains(QLatin1String("footnote"))
+                || type.contains(QString::fromUtf8("коммент"))
+                || type.contains(QString::fromUtf8("толкован"))
+                || type.contains(QString::fromUtf8("сноск"));
+            if (!commentaryLike)
+                continue;
+            if (seenModules.contains(name))
+                continue;
+            const QString dbPath = path + QStringLiteral("/data.sqlite");
+            if (!QFile::exists(dbPath))
+                continue;
+
+            const QString conn = QStringLiteral("comm_lookup_%1").arg(qHash(dbPath));
+            QString section;
+            {
+                if (QSqlDatabase::contains(conn))
+                    QSqlDatabase::removeDatabase(conn);
+                QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), conn);
+                db.setDatabaseName(dbPath);
+                db.setConnectOptions(QStringLiteral("QSQLITE_OPEN_READONLY"));
+                if (db.open() && db.tables().contains(QStringLiteral("verses"), Qt::CaseInsensitive)) {
+                    QHash<int, QString> bookNames;
+                    {
+                        QSqlQuery bq(db);
+                        if (bq.exec(QStringLiteral("SELECT id, full_name FROM books"))) {
+                            while (bq.next())
+                                bookNames.insert(bq.value(0).toInt(), bq.value(1).toString());
+                        }
+                    }
+
+                    QStringList where;
+                    for (const QString &pat : patterns)
+                        where << QStringLiteral("text LIKE ? ESCAPE '\\'");
+                    QSqlQuery q(db);
+                    q.prepare(QStringLiteral(
+                                  "SELECT book, chapter, verse, text FROM verses WHERE %1 "
+                                  "ORDER BY book, chapter, verse LIMIT 40")
+                                  .arg(where.join(QStringLiteral(" OR "))));
+                    for (const QString &pat : patterns)
+                        q.addBindValue(pat);
+                    if (q.exec()) {
+                        while (q.next() && total < 20) {
+                            const int b = q.value(0).toInt();
+                            const int c = q.value(1).toInt();
+                            const int v = q.value(2).toInt();
+                            QString text = q.value(3).toString();
+                            if (text.trimmed().isEmpty())
+                                continue;
+                            text = sanitizeDictionaryHtml(text);
+                            if (text.isEmpty())
+                                continue;
+                            const QString bookName = bookNames.value(
+                                b, QString::fromUtf8("Книга %1").arg(b));
+                            const QString ref = c > 0
+                                ? QStringLiteral("%1 %2:%3").arg(bookName).arg(c).arg(v)
+                                : bookName;
+                            section += QStringLiteral(
+                                "<div style=\"margin:10px 0 12px 0;padding-bottom:8px;"
+                                "border-bottom:1px solid #e8dcc8;\">"
+                                "<div style=\"font-weight:700;color:#5a3a14;margin-bottom:3px;\">%1"
+                                "<span style=\"font-weight:400;color:#8a7a68;font-size:12px;\">"
+                                " · %2</span></div>"
+                                "<div style=\"line-height:1.45;color:#1a120a;\">%3</div></div>")
+                                .arg(ref.toHtmlEscaped(), name.toHtmlEscaped(), text);
+                            ++total;
+                        }
+                    }
+                }
+                db.close();
+            }
+            QSqlDatabase::removeDatabase(conn);
+            if (!section.isEmpty()) {
+                if (!combined.isEmpty())
+                    combined += QStringLiteral(
+                        "<div style=\"margin:14px 0;border-top:1px dashed #c4b090;\"></div>");
+                combined += QStringLiteral(
+                    "<div style=\"font-weight:700;color:#6b2c0d;font-size:15px;margin:4px 0 2px 0;\">"
+                    "Комментарии и ключи</div>") + section;
+            }
+        }
+    }
+    return combined;
 }
 
 QString Module::lookupStrongArticle(const QString &strongNum)

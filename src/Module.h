@@ -82,8 +82,11 @@ public:
     static QString lookupStrongGloss(const QString &strongNum);
     /** Полная статья Стронга (HTML, с русским кратким значением). */
     static QString lookupStrongArticle(const QString &strongNum);
-    /** Статья из установленных словарей/лексиконов по теме (G1247, H430, слово и т.п.). */
+    /** Статья из установленных словарей/лексиконов по теме (G1247, H430, слово и т.п.).
+     *  Собирает статьи из всех установленных словарей. */
     static QString lookupInDictionaries(const QString &topic);
+    /** Совпадения греческого слова / номера Стронга в комментариях и лингвистических ключах. */
+    static QString lookupInCommentaries(const QString &word, const QString &strongNum = QString());
     /** Подобрать номер Стронга по форме слова / русской глоссе */
     static QString lookupStrongByWord(const QString &orig, const QString &gloss);
     /** Сноска из модулей type=footnotes: book/chapter/verse + marker (1, t, …) */
