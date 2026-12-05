@@ -3612,30 +3612,61 @@ ConversionResult Converter::convertMyBible(const QString &sqliteFilePath, const 
             }
         }
 
-        // Введения к книгам (introductions) → глава 0 «Введение»
-        if (hasTable(QStringLiteral("introductions"))) {
-            QSqlQuery q(db);
-            if (q.exec(QStringLiteral("SELECT book_number, introduction FROM introductions"))) {
-                QSqlQuery ins(out);
-                ins.prepare(QStringLiteral(
-                    "INSERT OR REPLACE INTO verses (book, chapter, verse, text) VALUES (?, 0, 1, ?)"));
-                QSqlQuery insIntro(out);
-                insIntro.prepare(QStringLiteral(
-                    "INSERT OR REPLACE INTO introductions (book, text) VALUES (?, ?)"));
-                while (q.next()) {
-                    const int bn = q.value(0).toInt();
-                    QString intro = q.value(1).toString();
-                    if (bn <= 0 || intro.trimmed().isEmpty())
-                        continue;
-                    if (intro.contains(QLatin1Char('<')))
-                        intro = cleanInlineHtml(intro, false);
-                    ins.addBindValue(bn);
-                    ins.addBindValue(intro);
-                    ins.exec();
-                    insIntro.addBindValue(bn);
-                    insIntro.addBindValue(intro);
-                    insIntro.exec();
-                    insIntro.finish();
+        // Введения к книгам (MyBible: introductions / introduction) → глава 0 «Введение»
+        {
+            QString introTable;
+            for (const char *cand : {"introductions", "introduction"}) {
+                if (hasTable(QLatin1String(cand))) {
+                    introTable = QLatin1String(cand);
+                    break;
+                }
+            }
+            if (!introTable.isEmpty()) {
+                QStringList cols;
+                {
+                    QSqlQuery pr(db);
+                    if (pr.exec(QStringLiteral("PRAGMA table_info(%1)").arg(introTable))) {
+                        while (pr.next())
+                            cols << pr.value(1).toString().toLower();
+                    }
+                }
+                QString bookCol = cols.contains(QStringLiteral("book_number"))
+                                      ? QStringLiteral("book_number")
+                                      : (cols.contains(QStringLiteral("book"))
+                                             ? QStringLiteral("book") : QString());
+                QString textCol;
+                for (const char *cand : {"introduction", "text", "intro"}) {
+                    if (cols.contains(QLatin1String(cand))) {
+                        textCol = QLatin1String(cand);
+                        break;
+                    }
+                }
+                if (!bookCol.isEmpty() && !textCol.isEmpty()) {
+                    QSqlQuery q(db);
+                    if (q.exec(QStringLiteral("SELECT %1, %2 FROM %3")
+                                   .arg(bookCol, textCol, introTable))) {
+                        QSqlQuery ins(out);
+                        ins.prepare(QStringLiteral(
+                            "INSERT OR REPLACE INTO verses (book, chapter, verse, text) VALUES (?, 0, 1, ?)"));
+                        QSqlQuery insIntro(out);
+                        insIntro.prepare(QStringLiteral(
+                            "INSERT OR REPLACE INTO introductions (book, text) VALUES (?, ?)"));
+                        while (q.next()) {
+                            const int bn = q.value(0).toInt();
+                            QString intro = q.value(1).toString();
+                            if (bn <= 0 || intro.trimmed().isEmpty())
+                                continue;
+                            if (intro.contains(QLatin1Char('<')))
+                                intro = cleanInlineHtml(intro, false);
+                            ins.addBindValue(bn);
+                            ins.addBindValue(intro);
+                            ins.exec();
+                            insIntro.addBindValue(bn);
+                            insIntro.addBindValue(intro);
+                            insIntro.exec();
+                            insIntro.finish();
+                        }
+                    }
                 }
             }
         }
