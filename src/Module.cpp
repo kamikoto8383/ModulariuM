@@ -842,7 +842,7 @@ static QString makeInterlinearChip(const QString &orig, const QString &gloss,
     // в одну inline-строку: оригинал, глосса, номер Стронга, морфология.
     const QString strongPart = bottom.isEmpty()
         ? QString()
-        : QStringLiteral(" <sup style='font-size:11px;color:#8B0000;'>%1</sup>")
+        : QStringLiteral(" <span style='font-size:14px;font-weight:600;color:#8B0000;'>%1</span>")
               .arg(bottom);
     const QString morphPart = morph.isEmpty()
         ? QString()
