@@ -93,9 +93,12 @@ static QString normalizeBookKey(QString s)
     const QStringList strip = {
         QString::fromUtf8("книга "), QString::fromUtf8("книги "),
         QString::fromUtf8("евангелие от "), QString::fromUtf8("евангелие "),
-        QString::fromUtf8("от "), QString::fromUtf8("св "),
-        QString::fromUtf8("святого "), QString::fromUtf8("пророка "),
-        QString::fromUtf8("апостола "),
+        QString::fromUtf8("послание к "), QString::fromUtf8("послание "),
+        QString::fromUtf8("посл. к "), QString::fromUtf8("посл к "),
+        QString::fromUtf8("посл. "), QString::fromUtf8("посл "),
+        QString::fromUtf8("от "), QString::fromUtf8("к "),
+        QString::fromUtf8("св "), QString::fromUtf8("святого "),
+        QString::fromUtf8("пророка "), QString::fromUtf8("апостола "),
     };
     for (const QString &p : strip) {
         if (s.startsWith(p))
@@ -172,7 +175,7 @@ static QString canonicalBookKey(const QString &shortName, const QString &fullNam
         {"2 фес", "2 фессалоникийцам"}, {"2фес", "2 фессалоникийцам"},
         {"1 тим", "1 тимофею"}, {"1тим", "1 тимофею"},
         {"2 тим", "2 тимофею"}, {"2тим", "2 тимофею"},
-        {"тит", "титу"}, {"титу", "титу"},
+        {"тит", "титу"}, {"титу", "титу"}, {"к титу", "титу"}, {"послание к титу", "титу"}, {"тит.", "титу"},
         {"флм", "филимону"}, {"филимону", "филимону"},
         {"евр", "евреям"}, {"евреям", "евреям"},
         {"иак", "иакова"}, {"иакова", "иакова"},
@@ -240,11 +243,14 @@ static QString canonicalBookKey(const QString &shortName, const QString &fullNam
         if (!best.isEmpty())
             return best;
 
-        // 2) startsWith "1 иоанна ..."
-        for (const auto &al : aliases) {
-            const QString ck = QString::fromUtf8(al.key);
-            if (ck.size() >= 3 && key.startsWith(ck + QLatin1Char(' ')))
-                return QString::fromUtf8(al.canon);
+        // 2) Только для нумерованных книг: "1 иоанна ..." — и ключ начинается с цифры
+        if (!key.isEmpty() && key.at(0).isDigit()) {
+            for (const auto &al : aliases) {
+                const QString ck = QString::fromUtf8(al.key);
+                if (ck.size() >= 3 && ck.at(0).isDigit()
+                    && key.startsWith(ck + QLatin1Char(' ')))
+                    return QString::fromUtf8(al.canon);
+            }
         }
 
         // 3) Голое «иоанна» без цифры в начале = Евангелие (не 1/2/3 Иоанна)
@@ -276,58 +282,186 @@ static QString canonicalBookKey(const QString &shortName, const QString &fullNam
     return !b.isEmpty() ? b : a;
 }
 
+/** Порядковый номер книги в протестантском каноне 1–66 (0 = неизвестно). */
+static int canonicalOrderFromKey(const QString &key)
+{
+    if (key.isEmpty())
+        return 0;
+    static const QStringList order = {
+        QString::fromUtf8("бытие"), QString::fromUtf8("исход"), QString::fromUtf8("левит"),
+        QString::fromUtf8("числа"), QString::fromUtf8("второзаконие"),
+        QString::fromUtf8("исус навин"), QString::fromUtf8("судьи"), QString::fromUtf8("руфь"),
+        QString::fromUtf8("1 царств"), QString::fromUtf8("2 царств"),
+        QString::fromUtf8("3 царств"), QString::fromUtf8("4 царств"),
+        QString::fromUtf8("1 паралипоменон"), QString::fromUtf8("2 паралипоменон"),
+        QString::fromUtf8("ездра"), QString::fromUtf8("неемия"), QString::fromUtf8("есфирь"),
+        QString::fromUtf8("иов"), QString::fromUtf8("псалтирь"), QString::fromUtf8("притчи"),
+        QString::fromUtf8("екклесиаст"), QString::fromUtf8("песнь песней"),
+        QString::fromUtf8("исаия"), QString::fromUtf8("иеремия"), QString::fromUtf8("плач иеремии"),
+        QString::fromUtf8("иезекииль"), QString::fromUtf8("даниил"),
+        QString::fromUtf8("осия"), QString::fromUtf8("иоиль"), QString::fromUtf8("амос"),
+        QString::fromUtf8("авдий"), QString::fromUtf8("иона"), QString::fromUtf8("михей"),
+        QString::fromUtf8("наум"), QString::fromUtf8("аввакум"), QString::fromUtf8("софония"),
+        QString::fromUtf8("аггей"), QString::fromUtf8("захария"), QString::fromUtf8("малахия"),
+        QString::fromUtf8("матфея"), QString::fromUtf8("марка"), QString::fromUtf8("луки"),
+        QString::fromUtf8("иоанна"),
+        QString::fromUtf8("деяния"),
+        QString::fromUtf8("римлянам"), QString::fromUtf8("1 коринфянам"), QString::fromUtf8("2 коринфянам"),
+        QString::fromUtf8("галатам"), QString::fromUtf8("ефесянам"), QString::fromUtf8("филиппийцам"),
+        QString::fromUtf8("колоссянам"), QString::fromUtf8("1 фессалоникийцам"),
+        QString::fromUtf8("2 фессалоникийцам"), QString::fromUtf8("1 тимофею"),
+        QString::fromUtf8("2 тимофею"), QString::fromUtf8("титу"), QString::fromUtf8("филимону"),
+        QString::fromUtf8("евреям"),
+        QString::fromUtf8("иакова"), QString::fromUtf8("1 петра"), QString::fromUtf8("2 петра"),
+        QString::fromUtf8("1 иоанна"), QString::fromUtf8("2 иоанна"), QString::fromUtf8("3 иоанна"),
+        QString::fromUtf8("иуды"),
+        QString::fromUtf8("откровение")
+    };
+    // Порядок выше — западный (Павел после Деяний). Также поддержка «соборные после Деяний»:
+    // ищем только точное совпадение ключа.
+    const int idx = order.indexOf(key);
+    return idx >= 0 ? idx + 1 : 0;
+}
+
+/** MyBible book_number → канонический ключ (протестант 66). */
+static QString keyFromMyBibleNumber(int id)
+{
+    static const QHash<int, QString> map = {
+        {10, QString::fromUtf8("бытие")}, {20, QString::fromUtf8("исход")},
+        {30, QString::fromUtf8("левит")}, {40, QString::fromUtf8("числа")},
+        {50, QString::fromUtf8("второзаконие")}, {60, QString::fromUtf8("исус навин")},
+        {70, QString::fromUtf8("судьи")}, {80, QString::fromUtf8("руфь")},
+        {90, QString::fromUtf8("1 царств")}, {100, QString::fromUtf8("2 царств")},
+        {110, QString::fromUtf8("3 царств")}, {120, QString::fromUtf8("4 царств")},
+        {130, QString::fromUtf8("1 паралипоменон")}, {140, QString::fromUtf8("2 паралипоменон")},
+        {150, QString::fromUtf8("ездра")}, {160, QString::fromUtf8("неемия")},
+        {190, QString::fromUtf8("есфирь")}, {220, QString::fromUtf8("иов")},
+        {230, QString::fromUtf8("псалтирь")}, {240, QString::fromUtf8("притчи")},
+        {250, QString::fromUtf8("екклесиаст")}, {260, QString::fromUtf8("песнь песней")},
+        {290, QString::fromUtf8("исаия")}, {300, QString::fromUtf8("иеремия")},
+        {310, QString::fromUtf8("плач иеремии")}, {330, QString::fromUtf8("иезекииль")},
+        {340, QString::fromUtf8("даниил")}, {350, QString::fromUtf8("осия")},
+        {360, QString::fromUtf8("иоиль")}, {370, QString::fromUtf8("амос")},
+        {380, QString::fromUtf8("авдий")}, {390, QString::fromUtf8("иона")},
+        {400, QString::fromUtf8("михей")}, {410, QString::fromUtf8("наум")},
+        {420, QString::fromUtf8("аввакум")}, {430, QString::fromUtf8("софония")},
+        {440, QString::fromUtf8("аггей")}, {450, QString::fromUtf8("захария")},
+        {460, QString::fromUtf8("малахия")},
+        {470, QString::fromUtf8("матфея")}, {480, QString::fromUtf8("марка")},
+        {490, QString::fromUtf8("луки")}, {500, QString::fromUtf8("иоанна")},
+        {510, QString::fromUtf8("деяния")},
+        {520, QString::fromUtf8("римлянам")}, {530, QString::fromUtf8("1 коринфянам")},
+        {540, QString::fromUtf8("2 коринфянам")}, {550, QString::fromUtf8("галатам")},
+        {560, QString::fromUtf8("ефесянам")}, {570, QString::fromUtf8("филиппийцам")},
+        {580, QString::fromUtf8("колоссянам")}, {590, QString::fromUtf8("1 фессалоникийцам")},
+        {600, QString::fromUtf8("2 фессалоникийцам")}, {610, QString::fromUtf8("1 тимофею")},
+        {620, QString::fromUtf8("2 тимофею")}, {630, QString::fromUtf8("титу")},
+        {640, QString::fromUtf8("филимону")}, {650, QString::fromUtf8("евреям")},
+        {660, QString::fromUtf8("иакова")}, {670, QString::fromUtf8("1 петра")},
+        {680, QString::fromUtf8("2 петра")}, {690, QString::fromUtf8("1 иоанна")},
+        {700, QString::fromUtf8("2 иоанна")}, {710, QString::fromUtf8("3 иоанна")},
+        {720, QString::fromUtf8("иуды")}, {730, QString::fromUtf8("откровение")},
+    };
+    return map.value(id);
+}
+
 int Module::findBookIdMatching(const Module *other, int otherBookId) const
 {
     if (!other || otherBookId < 1 || m_books.isEmpty())
         return -1;
 
     QString shortN, fullN;
-    int otherIndex = -1;
-    int i = 0;
     for (const auto &b : other->books()) {
         if (b.id == otherBookId) {
             shortN = b.shortName;
             fullN = b.fullName;
-            otherIndex = i;
             break;
         }
-        ++i;
     }
-    if (shortN.isEmpty() && fullN.isEmpty())
+
+    // Ключ источника: имя или номер MyBible / 1–66
+    QString want = canonicalBookKey(shortN, fullN);
+    if (want.isEmpty() || canonicalOrderFromKey(want) == 0) {
+        const QString fromMb = keyFromMyBibleNumber(otherBookId);
+        if (!fromMb.isEmpty())
+            want = fromMb;
+        else if (otherBookId >= 1 && otherBookId <= 66) {
+            // 1–66 в западном порядке Павла (как orderFromKey)
+            static const QStringList order = {
+                QString::fromUtf8("бытие"), QString::fromUtf8("исход"), QString::fromUtf8("левит"),
+                QString::fromUtf8("числа"), QString::fromUtf8("второзаконие"),
+                QString::fromUtf8("исус навин"), QString::fromUtf8("судьи"), QString::fromUtf8("руфь"),
+                QString::fromUtf8("1 царств"), QString::fromUtf8("2 царств"),
+                QString::fromUtf8("3 царств"), QString::fromUtf8("4 царств"),
+                QString::fromUtf8("1 паралипоменон"), QString::fromUtf8("2 паралипоменон"),
+                QString::fromUtf8("ездра"), QString::fromUtf8("неемия"), QString::fromUtf8("есфирь"),
+                QString::fromUtf8("иов"), QString::fromUtf8("псалтирь"), QString::fromUtf8("притчи"),
+                QString::fromUtf8("екклесиаст"), QString::fromUtf8("песнь песней"),
+                QString::fromUtf8("исаия"), QString::fromUtf8("иеремия"), QString::fromUtf8("плач иеремии"),
+                QString::fromUtf8("иезекииль"), QString::fromUtf8("даниил"),
+                QString::fromUtf8("осия"), QString::fromUtf8("иоиль"), QString::fromUtf8("амос"),
+                QString::fromUtf8("авдий"), QString::fromUtf8("иона"), QString::fromUtf8("михей"),
+                QString::fromUtf8("наум"), QString::fromUtf8("аввакум"), QString::fromUtf8("софония"),
+                QString::fromUtf8("аггей"), QString::fromUtf8("захария"), QString::fromUtf8("малахия"),
+                QString::fromUtf8("матфея"), QString::fromUtf8("марка"), QString::fromUtf8("луки"),
+                QString::fromUtf8("иоанна"), QString::fromUtf8("деяния"),
+                QString::fromUtf8("римлянам"), QString::fromUtf8("1 коринфянам"),
+                QString::fromUtf8("2 коринфянам"), QString::fromUtf8("галатам"),
+                QString::fromUtf8("ефесянам"), QString::fromUtf8("филиппийцам"),
+                QString::fromUtf8("колоссянам"), QString::fromUtf8("1 фессалоникийцам"),
+                QString::fromUtf8("2 фессалоникийцам"), QString::fromUtf8("1 тимофею"),
+                QString::fromUtf8("2 тимофею"), QString::fromUtf8("титу"),
+                QString::fromUtf8("филимону"), QString::fromUtf8("евреям"),
+                QString::fromUtf8("иакова"), QString::fromUtf8("1 петра"),
+                QString::fromUtf8("2 петра"), QString::fromUtf8("1 иоанна"),
+                QString::fromUtf8("2 иоанна"), QString::fromUtf8("3 иоанна"),
+                QString::fromUtf8("иуды"), QString::fromUtf8("откровение")
+            };
+            want = order.at(otherBookId - 1);
+        }
+    }
+    if (want.isEmpty())
         return -1;
 
-    const QString want = canonicalBookKey(shortN, fullN);
-    if (!want.isEmpty()) {
+    const int wantOrder = canonicalOrderFromKey(want);
+
+    // 1) Точное совпадение канонического ключа
+    for (const auto &b : m_books) {
+        QString got = canonicalBookKey(b.shortName, b.fullName);
+        if (got.isEmpty())
+            got = keyFromMyBibleNumber(b.id);
+        if (!got.isEmpty() && got == want)
+            return b.id;
+    }
+
+    // 2) Совпадение по порядковому номеру 1–66 (Титу ≠ Иоанна)
+    if (wantOrder > 0) {
         for (const auto &b : m_books) {
-            const QString got = canonicalBookKey(b.shortName, b.fullName);
-            if (got == want)
+            QString got = canonicalBookKey(b.shortName, b.fullName);
+            if (got.isEmpty())
+                got = keyFromMyBibleNumber(b.id);
+            if (canonicalOrderFromKey(got) == wantOrder)
                 return b.id;
         }
     }
 
+    // 3) Точное совпадение нормализованных имён (без startsWith)
     const QString wShort = normalizeBookKey(shortN);
     const QString wFull = normalizeBookKey(fullN);
     for (const auto &b : m_books) {
         const QString bs = normalizeBookKey(b.shortName);
         const QString bf = normalizeBookKey(b.fullName);
         if ((!wShort.isEmpty() && (bs == wShort || bf == wShort))
-            || (!wFull.isEmpty() && (bs == wFull || bf == wFull)))
-            return b.id;
+            || (!wFull.isEmpty() && (bs == wFull || bf == wFull))) {
+            // Защита: не отдаём книгу с другим каноническим ключом
+            QString got = canonicalBookKey(b.shortName, b.fullName);
+            if (got.isEmpty())
+                got = keyFromMyBibleNumber(b.id);
+            if (got.isEmpty() || got == want || canonicalOrderFromKey(got) == wantOrder)
+                return b.id;
+        }
     }
 
-    // Не используем «тот же id» / «тот же индекс» — у MyBible и 1–66 нумерация разная.
-    // Если оба модуля — полные 66 книг в каноническом порядке, сопоставим по порядковому номеру.
-    if (otherIndex >= 0 && other->books().size() == 66 && m_books.size() == 66
-        && otherIndex < m_books.size()) {
-        // Только если канонические ключи порядковых позиций совпадают
-        const QString wantOrd = canonicalBookKey(other->books().at(otherIndex).shortName,
-                                                 other->books().at(otherIndex).fullName);
-        const QString gotOrd = canonicalBookKey(m_books.at(otherIndex).shortName,
-                                                m_books.at(otherIndex).fullName);
-        if (!wantOrd.isEmpty() && wantOrd == gotOrd)
-            return m_books.at(otherIndex).id;
-    }
-    Q_UNUSED(otherIndex);
     return -1;
 }
 

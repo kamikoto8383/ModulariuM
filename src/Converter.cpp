@@ -331,6 +331,106 @@ static QStringList standardBibleBookNamesRu()
     };
 }
 
+
+/** Стандартные русские названия по номерам книг MyBible (10…730).
+ *  Важно: после Евангелий — порядок Павла, затем соборные:
+ *  630=Титу, 700=2 Иоанна (не наоборот, не Ефесянам). */
+static QString myBibleRussianName(int bookNumber)
+{
+    static const QHash<int, QString> map = {
+        {10, QString::fromUtf8("Бытие")}, {20, QString::fromUtf8("Исход")},
+        {30, QString::fromUtf8("Левит")}, {40, QString::fromUtf8("Числа")},
+        {50, QString::fromUtf8("Второзаконие")}, {60, QString::fromUtf8("Иисус Навин")},
+        {70, QString::fromUtf8("Судей")}, {80, QString::fromUtf8("Руфь")},
+        {90, QString::fromUtf8("1 Царств")}, {100, QString::fromUtf8("2 Царств")},
+        {110, QString::fromUtf8("3 Царств")}, {120, QString::fromUtf8("4 Царств")},
+        {130, QString::fromUtf8("1 Паралипоменон")}, {140, QString::fromUtf8("2 Паралипоменон")},
+        {150, QString::fromUtf8("Ездра")}, {160, QString::fromUtf8("Неемия")},
+        {190, QString::fromUtf8("Есфирь")}, {220, QString::fromUtf8("Иов")},
+        {230, QString::fromUtf8("Псалтирь")}, {240, QString::fromUtf8("Притчи")},
+        {250, QString::fromUtf8("Екклесиаст")}, {260, QString::fromUtf8("Песнь Песней")},
+        {290, QString::fromUtf8("Исаия")}, {300, QString::fromUtf8("Иеремия")},
+        {310, QString::fromUtf8("Плач Иеремии")}, {330, QString::fromUtf8("Иезекииль")},
+        {340, QString::fromUtf8("Даниил")}, {350, QString::fromUtf8("Осия")},
+        {360, QString::fromUtf8("Иоиль")}, {370, QString::fromUtf8("Амос")},
+        {380, QString::fromUtf8("Авдий")}, {390, QString::fromUtf8("Иона")},
+        {400, QString::fromUtf8("Михей")}, {410, QString::fromUtf8("Наум")},
+        {420, QString::fromUtf8("Аввакум")}, {430, QString::fromUtf8("Софония")},
+        {440, QString::fromUtf8("Аггей")}, {450, QString::fromUtf8("Захария")},
+        {460, QString::fromUtf8("Малахия")},
+        {470, QString::fromUtf8("От Матфея")}, {480, QString::fromUtf8("От Марка")},
+        {490, QString::fromUtf8("От Луки")}, {500, QString::fromUtf8("От Иоанна")},
+        {510, QString::fromUtf8("Деяния")},
+        {520, QString::fromUtf8("К Римлянам")}, {530, QString::fromUtf8("1 Коринфянам")},
+        {540, QString::fromUtf8("2 Коринфянам")}, {550, QString::fromUtf8("К Галатам")},
+        {560, QString::fromUtf8("К Ефесянам")}, {570, QString::fromUtf8("К Филиппийцам")},
+        {580, QString::fromUtf8("К Колоссянам")}, {590, QString::fromUtf8("1 Фессалоникийцам")},
+        {600, QString::fromUtf8("2 Фессалоникийцам")}, {610, QString::fromUtf8("1 Тимофею")},
+        {620, QString::fromUtf8("2 Тимофею")}, {630, QString::fromUtf8("К Титу")},
+        {640, QString::fromUtf8("К Филимону")}, {650, QString::fromUtf8("К Евреям")},
+        {660, QString::fromUtf8("Иакова")}, {670, QString::fromUtf8("1 Петра")},
+        {680, QString::fromUtf8("2 Петра")}, {690, QString::fromUtf8("1 Иоанна")},
+        {700, QString::fromUtf8("2 Иоанна")}, {710, QString::fromUtf8("3 Иоанна")},
+        {720, QString::fromUtf8("Иуды")}, {730, QString::fromUtf8("Откровение")}
+    };
+    return map.value(bookNumber);
+}
+
+static QString myBibleRussianShort(int bookNumber)
+{
+    static const QHash<int, QString> map = {
+        {10, QString::fromUtf8("Быт")}, {20, QString::fromUtf8("Исх")},
+        {30, QString::fromUtf8("Лев")}, {40, QString::fromUtf8("Чис")},
+        {50, QString::fromUtf8("Втор")}, {60, QString::fromUtf8("Нав")},
+        {70, QString::fromUtf8("Суд")}, {80, QString::fromUtf8("Руф")},
+        {90, QString::fromUtf8("1Цар")}, {100, QString::fromUtf8("2Цар")},
+        {110, QString::fromUtf8("3Цар")}, {120, QString::fromUtf8("4Цар")},
+        {130, QString::fromUtf8("1Пар")}, {140, QString::fromUtf8("2Пар")},
+        {150, QString::fromUtf8("Езд")}, {160, QString::fromUtf8("Неем")},
+        {190, QString::fromUtf8("Есф")}, {220, QString::fromUtf8("Иов")},
+        {230, QString::fromUtf8("Пс")}, {240, QString::fromUtf8("Прит")},
+        {250, QString::fromUtf8("Еккл")}, {260, QString::fromUtf8("Песн")},
+        {290, QString::fromUtf8("Ис")}, {300, QString::fromUtf8("Иер")},
+        {310, QString::fromUtf8("Плач")}, {330, QString::fromUtf8("Иез")},
+        {340, QString::fromUtf8("Дан")}, {350, QString::fromUtf8("Ос")},
+        {360, QString::fromUtf8("Иоил")}, {370, QString::fromUtf8("Ам")},
+        {380, QString::fromUtf8("Авд")}, {390, QString::fromUtf8("Ион")},
+        {400, QString::fromUtf8("Мих")}, {410, QString::fromUtf8("Наум")},
+        {420, QString::fromUtf8("Авв")}, {430, QString::fromUtf8("Соф")},
+        {440, QString::fromUtf8("Агг")}, {450, QString::fromUtf8("Зах")},
+        {460, QString::fromUtf8("Мал")},
+        {470, QString::fromUtf8("Мф")}, {480, QString::fromUtf8("Мк")},
+        {490, QString::fromUtf8("Лк")}, {500, QString::fromUtf8("Ин")},
+        {510, QString::fromUtf8("Деян")},
+        {520, QString::fromUtf8("Рим")}, {530, QString::fromUtf8("1Кор")},
+        {540, QString::fromUtf8("2Кор")}, {550, QString::fromUtf8("Гал")},
+        {560, QString::fromUtf8("Еф")}, {570, QString::fromUtf8("Флп")},
+        {580, QString::fromUtf8("Кол")}, {590, QString::fromUtf8("1Фес")},
+        {600, QString::fromUtf8("2Фес")}, {610, QString::fromUtf8("1Тим")},
+        {620, QString::fromUtf8("2Тим")}, {630, QString::fromUtf8("Тит")},
+        {640, QString::fromUtf8("Флм")}, {650, QString::fromUtf8("Евр")},
+        {660, QString::fromUtf8("Иак")}, {670, QString::fromUtf8("1Пет")},
+        {680, QString::fromUtf8("2Пет")}, {690, QString::fromUtf8("1Ин")},
+        {700, QString::fromUtf8("2Ин")}, {710, QString::fromUtf8("3Ин")},
+        {720, QString::fromUtf8("Иуд")}, {730, QString::fromUtf8("Откр")}
+    };
+    return map.value(bookNumber);
+}
+
+/** Если номер известен MyBible — всегда ставим каноническое RU-имя (защита от сдвига). */
+static void forceMyBibleRussianNames(int num, QString *full, QString *shortN)
+{
+    const QString ru = myBibleRussianName(num);
+    if (ru.isEmpty())
+        return;
+    if (full)
+        *full = ru;
+    if (shortN) {
+        const QString sh = myBibleRussianShort(num);
+        *shortN = sh.isEmpty() ? ru : sh;
+    }
+}
+
 static int guessBookIndexFromStem(QString stemLow)
 {
     stemLow = stemLow.toLower().trimmed();
@@ -3619,11 +3719,12 @@ ConversionResult Converter::convertMyBible(const QString &sqliteFilePath, const 
         }
 
         // Сохраняем book_number MyBible как id — для ссылок B:N
+        // Имена всегда по таблице MyBible→RU (630=Титу, 700=2 Иоанна), без сдвига.
         out.transaction();
         int bi = 0;
-        for (const BBook &b : bbooks) {
+        for (BBook &b : bbooks) {
+            forceMyBibleRussianNames(b.num, &b.full, &b.shortN);
             ++bi;
-            // chapters count later
             QSqlQuery oq(out);
             oq.prepare(QStringLiteral(
                 "INSERT INTO books (id, short_name, full_name, chapters) VALUES (?, ?, ?, 0)"));
@@ -4144,28 +4245,15 @@ ConversionResult Converter::convertMyBible(const QString &sqliteFilePath, const 
             }
         }
 
-        // Если имен книг нет, используем стандартный маппинг MyBible -> RU
-        if (bookNames.isEmpty()) {
-            static const QHash<int, QString> myBibleRu = {
-                {10,"Бытие"},{20,"Исход"},{30,"Левит"},{40,"Числа"},{50,"Второзаконие"},
-                {60,"Иисус Навин"},{70,"Судей"},{80,"Руфь"},{90,"1 Царств"},{100,"2 Царств"},
-                {110,"3 Царств"},{120,"4 Царств"},{130,"1 Паралипоменон"},{140,"2 Паралипоменон"},
-                {150,"Ездра"},{160,"Неемия"},{190,"Есфирь"},{220,"Иов"},{230,"Псалтирь"},
-                {240,"Притчи"},{250,"Екклесиаст"},{260,"Песнь Песней"},{290,"Исаия"},
-                {300,"Иеремия"},{310,"Плач Иеремии"},{330,"Иезекииль"},{340,"Даниил"},
-                {350,"Осия"},{360,"Иоиль"},{370,"Амос"},{380,"Авдий"},{390,"Иона"},
-                {400,"Михей"},{410,"Наум"},{420,"Аввакум"},{430,"Софония"},{440,"Аггей"},
-                {450,"Захария"},{460,"Малахия"},{470,"Матфей"},{480,"Марк"},{490,"Лука"},
-                {500,"Иоанн"},{510,"Деяния"},{520,"Римлянам"},{530,"1 Коринфянам"},
-                {540,"2 Коринфянам"},{550,"Галатам"},{560,"Ефесянам"},{570,"Филиппийцам"},
-                {580,"Колоссянам"},{590,"1 Фессалоникийцам"},{600,"2 Фессалоникийцам"},
-                {610,"1 Тимофею"},{620,"2 Тимофею"},{630,"Титу"},{640,"Филимону"},
-                {650,"Евреям"},{660,"Иаков"},{670,"1 Петра"},{680,"2 Петра"},
-                {690,"1 Иоанна"},{700,"2 Иоанна"},{710,"3 Иоанна"},{720,"Иуда"},
-                {730,"Откровение"}
-            };
-            for (auto it = myBibleRu.begin(); it != myBibleRu.end(); ++it) {
-                bookNames.insert(it.key(), it.value());
+        // Всегда проставляем канонические RU-имена по номеру MyBible
+        // (даже если в исходнике books уже есть — защита от сдвига 630/700).
+        {
+            QList<int> nums = bookNames.keys();
+            // плюс номера, которые встретятся только в комментариях
+            for (int n : nums) {
+                const QString ru = myBibleRussianName(n);
+                if (!ru.isEmpty())
+                    bookNames.insert(n, ru);
             }
         }
 
@@ -4271,12 +4359,17 @@ ConversionResult Converter::convertMyBible(const QString &sqliteFilePath, const 
         int bi = 0;
         for (int bn : sortedBooks) {
             ++bi;
-            QString name = bookNames.value(bn, QString::fromUtf8("Книга %1").arg(bn));
+            QString name = myBibleRussianName(bn);
+            if (name.isEmpty())
+                name = bookNames.value(bn, QString::fromUtf8("Книга %1").arg(bn));
+            QString shortN = myBibleRussianShort(bn);
+            if (shortN.isEmpty())
+                shortN = name;
             QSqlQuery oq(out);
             oq.prepare(QStringLiteral(
                 "INSERT INTO books (id, short_name, full_name, chapters) VALUES (?, ?, ?, 0)"));
             oq.addBindValue(bn);
-            oq.addBindValue(name);
+            oq.addBindValue(shortN);
             oq.addBindValue(name);
             oq.exec();
             emit progress(bi, sortedBooks.size(), name);
